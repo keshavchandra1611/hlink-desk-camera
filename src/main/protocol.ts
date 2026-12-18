@@ -54,6 +54,19 @@ export function parseFrame(d: Buffer): { header: FrameHeader; payload: Buffer } 
 }
 
 /** "RUN run=3 desk=1" -> { kind: "RUN", values: { run: "3", desk: "1" } } */
+/** The camera adds one text line after the end of the JPEG: "\nHLT1 bus=640 drv=780 net=2200 seen=2220 pic=140 tx=2260\n".
+ *  Returns the picture without that line, and the numbers in it. */
+export function splitTimes(data: Buffer): { picture: Buffer; times?: Record<string, number> } {
+  const at = data.lastIndexOf("\nHLT1 ", undefined, "latin1");
+  if (at < 0 || data.length - at > 200) return { picture: data };
+  const times: Record<string, number> = {};
+  for (const word of data.subarray(at + 6).toString("latin1").trim().split(/\s+/)) {
+    const [k, v] = word.split("=");
+    if (k && v !== undefined && /^\d+$/.test(v)) times[k] = Number(v);
+  }
+  return { picture: data.subarray(0, at), times };
+}
+
 export function parseText(text: string): { kind: string; values: Record<string, string> } {
   const words = text.trim().split(/\s+/);
   const values: Record<string, string> = {};

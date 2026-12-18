@@ -2,6 +2,16 @@
 
 export type ShotStatus = "asked" | "receiving" | "done" | "incomplete" | "no answer" | "damaged" | "stopped";
 
+/** Step times measured on the camera, in ms since its request script started. */
+export interface CamTimes {
+  bus?: number;           // Wi-Fi module powered and seen on USB (missing: the radio was already on)
+  drv?: number;           // driver loaded
+  net?: number;           // ad-hoc network joined
+  seen?: number;          // receiver seen, ready to send
+  pic?: number;           // picture ready in the camera (runs alongside the radio start)
+  tx?: number;            // sending starts
+}
+
 export interface Shot {
   run: number;            // request number
   from: number;           // desks asked, first and last
@@ -20,6 +30,7 @@ export interface Shot {
   dropped?: number;       // frames the receiver had no room for
   retries?: number;       // times the missing frames were asked for again
   file?: string;          // absolute path of the saved picture
+  cam?: CamTimes;         // step times the camera added after the picture
 }
 
 export interface Receiver {
@@ -43,6 +54,7 @@ export interface State {
   receiver: Receiver;
   shots: Shot[];
   log: LogLine[];
+  features?: string[];    // what the main process can do; the page checks this to notice an app that was not restarted
 }
 
 export interface AskResult { run?: number; error?: string; }

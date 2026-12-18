@@ -13,6 +13,7 @@
   <span class="pill"><span class="dot" id="dotNetwork"></span><span id="textNetwork">camera network: unknown</span></span>
   <span class="pill" id="textBoard">no receiver</span>
 </header>
+<div class="stale" id="stale" hidden>This window was reloaded, but the app behind it is still the old one. Quit the app completely (Cmd+Q, or Ctrl+C in the terminal that runs it) and run <b>npm start</b> again. Until then pictures show as "damaged" and the step times are missing.</div>
 <main>
   <section class="panel">
     <h2>Ask for a picture</h2>
@@ -31,6 +32,10 @@
   <aside class="panel">
     <h2>Selected picture</h2>
     <table id="info"><tbody><tr><td>Status</td><td>nothing asked yet</td></tr></tbody></table>
+    <div class="steps" id="stepsBox">
+      <h2>Where the time went</h2>
+      <table id="steps"><tbody><tr><td>No picture yet</td></tr></tbody></table>
+    </div>
   </aside>
   <section class="panel wide" id="desks" hidden>
     <h2>Desks</h2>

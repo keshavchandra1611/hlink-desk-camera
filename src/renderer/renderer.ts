@@ -83,6 +83,43 @@ function details(s: Shot): void {
   el("info").replaceChildren(body);
 }
 
+// Where the time of one picture went: the camera reports its own step times with the picture, the rest is measured here.
+function steps(s: Shot): void {
+  const body = document.createElement("tbody");
+  const line = (name: string, note: string, ms: number | undefined, total: number, text?: string) => {
+    const tr = document.createElement("tr"), a = document.createElement("td"), b = document.createElement("td");
+    const n = document.createElement("div"); n.textContent = name;
+    const small = document.createElement("div"); small.className = "hint"; small.textContent = note;
+    a.append(n, small);
+    if (ms !== undefined && total > 0) {
+      const bar = document.createElement("div"); bar.className = "bar";
+      bar.style.width = Math.max(2, Math.min(100, Math.round(100 * ms / total))) + "%"; a.append(bar);
+    }
+    b.textContent = text ?? (ms !== undefined ? seconds(ms) : "–"); b.className = "time";
+    tr.append(a, b); body.append(tr);
+  };
+  const c = s.cam, done = s.doneMs, first = s.firstMs;
+  if (done === undefined || first === undefined) {
+    line(s.status === "asked" || s.status === "receiving" ? "Waiting for the picture" : "No picture for this request", "", undefined, 0,
+         s.status === "asked" || s.status === "receiving" ? seconds(Date.now() - s.asked) : "");
+  } else if (!c || c.tx === undefined) {
+    line("Button press to first frame", "the camera sent no step times with this picture", first, done);
+    line("Picture sent", "first frame to complete picture", done - first, done);
+    line("Total", "", done, 0);
+  } else {
+    const warm = c.bus === undefined;                       // the radio was still on from the picture before
+    line("Request reaches the camera", "dashboard, receiver, Bluetooth, desk board, wire", Math.max(0, first - c.tx), done);
+    line("Wi-Fi module powers up", warm ? "radio was already on" : "until it shows on USB", warm ? undefined : c.bus, done, warm ? "0" : undefined);
+    line("Driver loads", "", warm || c.drv === undefined ? undefined : c.drv - c.bus!, done, warm ? "0" : undefined);
+    const from = c.drv ?? 0;
+    line("Radio joins the link", "scan one channel, join, see the receiver", c.seen !== undefined ? Math.max(0, c.seen - from) : undefined, done);
+    line("Start sending", c.pic !== undefined ? `picture was ready at ${seconds(c.pic)}` : "", c.seen !== undefined ? Math.max(0, c.tx - c.seen) : undefined, done);
+    line("Picture sent", "first frame to complete picture", done - first, done);
+    line("Total", "button press to picture", done, 0);
+  }
+  el("steps").replaceChildren(body);
+}
+
 function strip(all: Shot[], current: Shot | undefined): void {
   // single requests always; of a many-desk request only the desks that have a picture
   const shots = all.filter(s => s.file || s.to === s.from).slice(0, 40);
@@ -128,8 +165,11 @@ function grid(all: Shot[], current: Shot | undefined): void {
   }));
 }
 
+const NEEDS = ["step-times"];      // what this page expects from the main process
+
 function render(): void {
   if (!state) return;
+  el("stale").hidden = NEEDS.every(f => state!.features?.includes(f));
   const r = state.receiver, ok = r.connected && r.ready && r.alive;
   el("dotReceiver").className = "dot " + (ok ? "ok" : "bad");
   el("textReceiver").textContent = "receiver: " + (ok ? "connected" : r.connected ? "port open, no answer" : "not connected");
@@ -166,6 +206,7 @@ function render(): void {
   grid(shots, current);
   if (current) {
     details(current);
+    steps(current);
     if (current.file && current.file !== shownFile) {
       const img = document.createElement("img");
       img.src = fileUrl(current.file); img.alt = `picture from desk ${current.desk}`;

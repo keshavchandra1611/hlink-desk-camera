@@ -9,7 +9,7 @@ h1 { font-size:17px; margin:0; font-weight:650; }
 .pill { display:inline-flex; align-items:center; gap:6px; padding:3px 10px; border:1px solid var(--line); border-radius:999px; font-size:12.5px; color:var(--dim); }
 .dot { width:8px; height:8px; border-radius:50%; background:var(--dim); }
 .dot.ok { background:var(--ok); } .dot.bad { background:var(--bad); } .dot.warn { background:var(--warn); }
-main { display:grid; grid-template-columns:minmax(0, 1fr) 330px; gap:16px; padding:16px 20px; }
+main { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1fr); gap:16px; padding:16px 20px; }   /* picture left half, details right half */
 @media (max-width: 900px) { main { grid-template-columns:1fr; } }
 .panel { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px; min-width:0; }
 .panel h2 { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:0 0 10px; font-weight:600; }
@@ -53,3 +53,14 @@ tr:last-child td { border-bottom:0; }
 .strip figcaption { font-size:11.5px; color:var(--dim); margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 pre { margin:0; height:180px; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; color:var(--dim); white-space:pre-wrap; word-break:break-word; }
 .total { font-weight:700; font-size:16px; }
+/* The right-hand panel is as tall as the picture panel beside it and scrolls when its content is longer. */
+aside.panel { display:flex; flex-direction:column; height:0; min-height:100%; overflow-y:auto; box-sizing:border-box; }
+aside.panel > * { flex:0 0 auto; }
+.steps { margin-top:auto; padding-top:22px; }
+.steps td:first-child { color:var(--fg); width:auto; }
+.steps td.time { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; font-weight:600; padding-left:10px; }
+.steps tr:last-child td { font-weight:700; border-top:1px solid var(--line); }
+.steps .hint { color:var(--dim); font-size:11.5px; font-weight:400; }
+.steps .bar { height:4px; border-radius:2px; background:var(--accent); margin-top:4px; }
+.stale { margin:12px 20px 0; padding:10px 14px; border-radius:8px; background:var(--bad); color:#fff; font-weight:600; }
+.stale[hidden] { display:none; }

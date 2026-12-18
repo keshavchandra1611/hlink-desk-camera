@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { PacketParser, parseFrame, parseText, HEADER_SIZE, MAGIC } from "./protocol";
+import { PacketParser, parseFrame, parseText, splitTimes, HEADER_SIZE, MAGIC } from "./protocol";
 
 function packet(type: string, data: Buffer): Buffer {
   let sum = 0;
@@ -41,4 +41,15 @@ test("frame header matches rawlink.h", () => {
 
 test("text lines", () => {
   assert.deepEqual(parseText("RUN run=3 desk=1 kind=picture"), { kind: "RUN", values: { run: "3", desk: "1", kind: "picture" } });
+});
+
+test("step times after the picture are cut off and read; a plain picture is left alone", () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 1, 2, 3, 0xff, 0xd9]);
+  const a = splitTimes(Buffer.concat([jpeg, Buffer.from("\nHLT1 bus=640 drv=780 net=2200 seen=2220 pic=140 tx=2260\n")]));
+  assert.deepEqual([...a.picture], [...jpeg]);
+  assert.deepEqual(a.times, { bus: 640, drv: 780, net: 2200, seen: 2220, pic: 140, tx: 2260 });
+  const b = splitTimes(Buffer.concat([jpeg, Buffer.from("\nHLT1 bus= drv= net= seen=30 pic=140 tx=150\n")]));   // radio was already on
+  assert.deepEqual(b.times, { seen: 30, pic: 140, tx: 150 });
+  const c = splitTimes(jpeg);
+  assert.equal(c.picture.length, jpeg.length); assert.equal(c.times, undefined);
 });

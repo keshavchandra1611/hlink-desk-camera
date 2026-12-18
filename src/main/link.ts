@@ -3,7 +3,7 @@ import { EventEmitter } from "node:events";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { SerialPort } from "serialport";
-import { PacketParser, parseFrame, parseText } from "./protocol";
+import { PacketParser, parseFrame, parseText, splitTimes } from "./protocol";
 import type { AskResult, LogLine, Receiver, Shot, State } from "../shared/types";
 
 const BAUD = 921600;
@@ -37,7 +37,7 @@ export class Link extends EventEmitter {
   }
 
   state(): State {
-    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60) };
+    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times"] };
   }
 
   /** Ask desks first..last for a picture. */
@@ -156,7 +156,7 @@ export class Link extends EventEmitter {
   private finish(s: Shot, key: string, part: Map<number, Buffer>, total: number, size: number): void {
     const pieces: Buffer[] = [];
     for (let i = 0; i < total; i++) pieces.push(part.get(i) ?? Buffer.alloc(0));
-    const picture = Buffer.concat(pieces).subarray(0, size);
+    const { picture, times } = splitTimes(Buffer.concat(pieces).subarray(0, size));   // step times from the camera, if any
     this.parts.delete(key);
     const d = new Date(), two = (n: number) => String(n).padStart(2, "0");               // local time
     const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
@@ -164,7 +164,7 @@ export class Link extends EventEmitter {
     fs.writeFileSync(file, picture);
     const jpeg = picture.length > 4 && picture[0] === 0xff && picture[1] === 0xd8 &&
                  picture[picture.length - 2] === 0xff && picture[picture.length - 1] === 0xd9;
-    Object.assign(s, { status: jpeg ? "done" : "damaged", file, doneMs: Date.now() - s.asked });
+    Object.assign(s, { status: jpeg ? "done" : "damaged", file, doneMs: Date.now() - s.asked, bytes: picture.length, cam: times });
     if (s.to === s.from) this.note(`picture ${s.run} from desk ${s.desk}: ${size} bytes in ${s.doneMs} ms`);
   }
 
