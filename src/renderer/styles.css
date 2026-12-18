@@ -26,6 +26,13 @@ button:active:not(:disabled), button.pressed { transform:scale(.96); }
 button.busy:disabled { opacity:1; background:var(--warn); cursor:progress; animation:pulse 1s ease-in-out infinite; }
 button.plain.active { border-color:var(--bad); color:var(--bad); }
 @keyframes pulse { 50% { opacity:.65; } }
+.summary { font-weight:600; margin-bottom:10px; }
+.grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(44px, 1fr)); gap:6px; }
+button.tile { min-width:0; padding:8px 0; border-radius:6px; font-weight:600; font-size:13px; color:#fff; border:2px solid transparent; }
+button.tile.done { background:var(--ok); } button.tile.bad { background:var(--bad); } button.tile.busy { background:var(--warn); }
+button.tile.idle { background:var(--bg); color:var(--dim); border-color:var(--line); }
+button.tile.selected { border-color:var(--accent); }
+[hidden] { display:none !important; }
 .note { color:var(--warn); font-size:13px; }
 button:disabled { opacity:.5; cursor:not-allowed; }
 .message { color:var(--bad); font-size:13px; }

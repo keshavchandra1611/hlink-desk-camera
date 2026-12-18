@@ -16,7 +16,9 @@ const seconds = (ms: number) => (ms / 1000).toFixed(2) + " s";
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
 
 let state: State | null = null;
-let selected: number | null = null;     // request number shown in the big view
+let selected: string | null = null;     // "request:desk" shown in the big view
+const id = (s: Shot) => `${s.run}:${s.desk}`;
+let stripSig = "", gridSig = "";
 let follow = true;                      // keep showing the newest picture
 let timer: number | undefined;
 let shownFile = "";
@@ -67,17 +69,48 @@ function details(s: Shot): void {
   el("info").replaceChildren(body);
 }
 
-function strip(shots: Shot[], current: Shot | undefined): void {
+function strip(all: Shot[], current: Shot | undefined): void {
+  // single requests always; of a many-desk request only the desks that have a picture
+  const shots = all.filter(s => s.file || s.to === s.from).slice(0, 40);
+  const sig = shots.map(s => id(s) + s.status).join() + "|" + (current ? id(current) : "");
+  if (sig === stripSig) return;
+  stripSig = sig;
   el("strip").replaceChildren(...shots.map(s => {
     const fig = document.createElement("figure");
-    if (current && s.run === current.run) fig.className = "selected";
+    if (current && id(s) === id(current)) fig.className = "selected";
     if (s.file) { const img = document.createElement("img"); img.src = fileUrl(s.file); img.alt = ""; fig.append(img); }
     else { const ph = document.createElement("div"); ph.className = "placeholder"; ph.textContent = WORDS[s.status]; fig.append(ph); }
     const cap = document.createElement("figcaption");
     cap.textContent = `${clock(s.asked)} · desk ${s.desk ?? (s.to > s.from ? `${s.from}–${s.to}` : s.from)}` + (s.doneMs !== undefined ? ` · ${seconds(s.doneMs)}` : "");
     fig.append(cap);
-    fig.onclick = () => { selected = s.run; follow = false; render(); };
+    fig.onclick = () => { selected = id(s); follow = false; render(); };
     return fig;
+  }));
+}
+
+/** One tile per desk of the newest many-desk request. */
+function grid(all: Shot[], current: Shot | undefined): void {
+  const first = all[0], panel = el("desks");
+  const group = first && first.to > first.from ? all.filter(s => s.run === first.run) : [];
+  panel.hidden = !group.length;
+  if (!group.length) { gridSig = ""; return; }
+  const done = group.filter(s => s.status === "done"), busy = group.some(s => s.status === "asked" || s.status === "receiving");
+  const failed = group.filter(s => s.status !== "done" && s.status !== "asked" && s.status !== "receiving").length;
+  const took = busy ? Date.now() - first.asked : Math.max(0, ...done.map(s => s.doneMs ?? 0));
+  const bytes = done.reduce((n, s) => n + (s.bytes ?? 0), 0), again = group.reduce((n, s) => n + (s.retries ?? 0), 0);
+  el("deskSummary").textContent = `Request #${first.run}: ${done.length} of ${group.length} pictures received` +
+    (failed ? `, ${failed} failed` : "") + ` · ${seconds(took)}${busy ? " so far" : " in total"} · ${(bytes / 1e6).toFixed(2)} MB` +
+    (again ? ` · asked again ${again} times` : "");
+  const sig = group.map(s => s.status + (s.retries ?? 0)).join() + "|" + (current ? id(current) : "");
+  if (sig === gridSig) return;
+  gridSig = sig;
+  el("deskGrid").replaceChildren(...group.slice().sort((a, b) => (a.desk ?? 0) - (b.desk ?? 0)).map(s => {
+    const b = document.createElement("button");
+    b.className = "tile " + statusClass(s.status) + (s.status === "asked" ? " idle" : "") + (current && id(s) === id(current) ? " selected" : "");
+    b.textContent = String(s.desk);
+    b.title = `desk ${s.desk}: ${WORDS[s.status]}` + (s.doneMs !== undefined ? `, ${seconds(s.doneMs)}` : "") + (s.retries ? `, asked again ${s.retries}x` : "");
+    b.onclick = () => { selected = id(s); follow = false; render(); };
+    return b;
   }));
 }
 
@@ -95,7 +128,9 @@ function render(): void {
   const take = el<HTMLButtonElement>("take"), stop = el<HTMLButtonElement>("stop"), reset = el<HTMLButtonElement>("reset");
   take.disabled = !ok || !!waiting || resetting;
   take.classList.toggle("busy", !!waiting);
+  const group = waiting ? state.shots.filter(s => s.run === waiting.run) : [];
   take.textContent = resetting ? "Take picture" : !waiting ? "Take picture"
+    : group.length > 1 ? `Receiving… ${group.filter(s => s.status === "done").length}/${group.length} desks`
     : waiting.status === "asked" ? "Asking camera…"
     : waiting.retries ? `Asking again… ${waiting.got ?? 0}/${waiting.total ?? "?"}`
     : `Receiving… ${waiting.got ?? 0}/${waiting.total ?? "?"}`;
@@ -108,9 +143,13 @@ function render(): void {
   el("repeatNote").textContent = repeating ? `repeating every ${Math.max(3, Number(input("every").value))} s` : "";
 
   const shots = state.shots;
-  if (follow && shots.length) selected = (shots.find(s => s.file) ?? shots[0]).run;
-  const current = shots.find(s => s.run === selected) ?? shots[0];
+  if (follow && shots.length) {                           // newest finished picture of the newest request
+    const newest = shots.filter(s => s.run === shots[0].run && s.file).sort((a, b) => (b.doneMs ?? 0) - (a.doneMs ?? 0))[0];
+    selected = id(newest ?? shots.find(s => s.file) ?? shots[0]);
+  }
+  const current = shots.find(s => id(s) === selected) ?? shots[0];
   strip(shots, current);
+  grid(shots, current);
   if (current) {
     details(current);
     if (current.file && current.file !== shownFile) {
@@ -133,7 +172,7 @@ el("stop").onclick = () => { flash("stop"); stopRepeat(); void window.radio.stop
 el("reset").onclick = () => {
   flash("reset"); resetting = true; resetAt = Date.now();
   window.setTimeout(() => { if (resetting) { resetting = false; render(); } }, 6000);   // never stuck on "Resetting…"
-  stopRepeat(); selected = null; follow = true; shownFile = "";
+  stopRepeat(); selected = null; follow = true; shownFile = ""; stripSig = ""; gridSig = "";
   const empty = document.createElement("div"); empty.className = "empty"; empty.textContent = 'No picture yet. Press "Take picture".';
   el("view").replaceChildren(empty);
   const body = document.createElement("tbody"), tr = document.createElement("tr");

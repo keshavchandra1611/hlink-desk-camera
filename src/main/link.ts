@@ -8,8 +8,9 @@ import type { AskResult, LogLine, Receiver, Shot, State } from "../shared/types"
 
 const BAUD = 921600;
 const SHOT_TIMEOUT_MS = 12000;
-const MAX_RETRIES = 3;             // times the missing frames of one picture are asked for again
+const MAX_RETRIES = 2;             // times the missing frames of one picture are asked for again
 const QUIET_MS = 2500;             // no frame for this long while frames are missing: ask again
+const ESPRESSIF_VENDOR = "303a";   // ESP32-S3 connected by its own USB port
 const CP2102_VENDOR = "10c4";      // the receiver board's USB chip; the camera's debug adapter is never opened
 
 export class Link extends EventEmitter {
@@ -21,7 +22,12 @@ export class Link extends EventEmitter {
   private nextRun = (Math.floor(Date.now() / 1000) % 60000) + 1;
   private lastHeard = 0;
   private deadline = new Map<number, number>();            // request -> give up at (ms)
-  private lastFrame = new Map<number, number>();           // request -> last frame at (ms)
+  private lastFrame = new Map<string, number>();           // "desk:run" -> last frame at (ms)
+  private runFrame = new Map<number, number>();            // request -> last frame from any desk at (ms)
+  private queue: Shot[] = [];                              // pictures waiting to be asked for again, one at a time
+  private retrying: Shot | null = null;
+  private retryAt = 0;
+  private summed = new Set<number>();                      // requests whose summary line is written
 
   constructor(private readonly pictureDir: string, private readonly portPath?: string) {
     super();
@@ -31,7 +37,7 @@ export class Link extends EventEmitter {
   }
 
   state(): State {
-    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 30).map(s => ({ ...s })), log: this.log.slice(-60) };
+    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60) };
   }
 
   /** Ask desks first..last for a picture. */
@@ -41,9 +47,12 @@ export class Link extends EventEmitter {
     if (!this.port || !this.receiver.ready) return { error: "The receiver is not connected." };
     const run = this.nextRun;
     this.nextRun = (this.nextRun % 60000) + 1;
-    this.shots.unshift({ run, from: first, to: last, asked: Date.now(), status: "asked" });
-    this.deadline.set(run, Date.now() + SHOT_TIMEOUT_MS);
+    const now = Date.now(), fresh: Shot[] = [];
+    for (let desk = first; desk <= last; desk++) fresh.push({ run, from: first, to: last, desk, asked: now, status: "asked" });
+    this.shots.unshift(...fresh);                           // one entry per desk asked
+    this.deadline.set(run, now + SHOT_TIMEOUT_MS + (last - first) * 1500);
     this.port.write(`SHOT ${run} ${first} ${last}\n`);
+    if (last > first) this.note(`asked desks ${first} to ${last} (request ${run})`);
     this.changed();
     return { run };
   }
@@ -52,13 +61,13 @@ export class Link extends EventEmitter {
   stop(): void {
     let n = 0;
     for (const s of this.shots) if (s.status === "asked" || s.status === "receiving") { s.status = "stopped"; n++; }
-    this.parts.clear();
+    this.parts.clear(); this.queue = []; this.retrying = null;
     this.note(n ? `stopped: gave up on ${n} waiting request${n === 1 ? "" : "s"}` : "stopped: nothing was waiting");
   }
 
   /** Stop, forget the list and the log, and restart the receiver board. Saved picture files stay on disk. */
   reset(): void {
-    this.shots = []; this.parts.clear(); this.deadline.clear(); this.lastFrame.clear(); this.log = [];
+    this.shots = []; this.parts.clear(); this.deadline.clear(); this.lastFrame.clear(); this.runFrame.clear(); this.queue = []; this.retrying = null; this.summed.clear(); this.log = [];
     this.receiver = { ...this.receiver, ready: false, heard: 0, cameraFrames: 0, network: false };
     const port = this.port;
     if (port) port.set({ dtr: false, rts: true }, () => setTimeout(() => port.set({ dtr: false, rts: false }), 100));
@@ -76,15 +85,20 @@ export class Link extends EventEmitter {
   private async findPort(): Promise<string | undefined> {
     if (this.portPath) return this.portPath;
     const ports = await SerialPort.list();
-    return ports.find(p => p.vendorId?.toLowerCase() === CP2102_VENDOR && p.path.includes("/cu."))?.path
-        ?? ports.find(p => p.vendorId?.toLowerCase() === CP2102_VENDOR)?.path;
+    // an ESP32-S3 on its own USB port first (fast), then a board behind a CP2102 serial chip
+    for (const vendor of [ESPRESSIF_VENDOR, CP2102_VENDOR]) {
+      const found = ports.filter(p => p.vendorId?.toLowerCase() === vendor);
+      const port = found.find(p => p.path.includes("/cu.")) ?? found[0];
+      if (port) return port.path;
+    }
+    return undefined;
   }
 
   private async connect(): Promise<void> {
     let where: string | undefined;
     try {
       where = await this.findPort();
-      if (!where) throw new Error("no receiver board found on USB (looking for its CP2102 chip)");
+      if (!where) throw new Error("no receiver board found on USB (looking for an ESP32-S3 on USB, or a CP2102 serial chip)");
       const port = new SerialPort({ path: where, baudRate: BAUD, autoOpen: false });
       await new Promise<void>((ok, fail) => port.open(e => (e ? fail(e) : ok())));
       this.port = port;
@@ -113,7 +127,7 @@ export class Link extends EventEmitter {
     setTimeout(() => { if (!this.port) void this.connect(); }, 2000);
   }
 
-  private shot(run: number): Shot | undefined { return this.shots.find(s => s.run === run); }
+  private shot(run: number, desk: number): Shot | undefined { return this.shots.find(s => s.run === run && s.desk === desk); }
 
   private packet(type: string, data: Buffer): void {
     this.lastHeard = Date.now();
@@ -126,15 +140,15 @@ export class Link extends EventEmitter {
     let part = this.parts.get(key);
     if (!part) this.parts.set(key, (part = new Map()));
     part.set(h.seq, Buffer.from(payload));
-    this.lastFrame.set(h.run, Date.now());
-    let s = this.shot(h.run);
+    this.lastFrame.set(key, Date.now()); this.runFrame.set(h.run, Date.now());
+    let s = this.shot(h.run, h.desk);
     if (!s) {                                  // a picture nobody here asked for
-      s = { run: h.run, from: h.desk, to: h.desk, asked: Date.now(), status: "receiving" };
+      s = { run: h.run, from: h.desk, to: h.desk, desk: h.desk, asked: Date.now(), status: "receiving" };
       this.shots.unshift(s);
     }
     if (s.status === "done" || s.status === "damaged" || s.status === "stopped") return;
     if (s.status !== "receiving") { s.status = "receiving"; s.firstMs = Date.now() - s.asked; }
-    Object.assign(s, { desk: h.desk, got: part.size, total: h.total, bytes: h.size });
+    Object.assign(s, { got: part.size, total: h.total, bytes: h.size });
     if (part.size === h.total) this.finish(s, key, part, h.total, h.size);
     this.changed();
   }
@@ -151,7 +165,7 @@ export class Link extends EventEmitter {
     const jpeg = picture.length > 4 && picture[0] === 0xff && picture[1] === 0xd8 &&
                  picture[picture.length - 2] === 0xff && picture[picture.length - 1] === 0xd9;
     Object.assign(s, { status: jpeg ? "done" : "damaged", file, doneMs: Date.now() - s.asked });
-    this.note(`picture ${s.run} from desk ${s.desk}: ${size} bytes in ${s.doneMs} ms`);
+    if (s.to === s.from) this.note(`picture ${s.run} from desk ${s.desk}: ${size} bytes in ${s.doneMs} ms`);
   }
 
   private text(text: string): void {
@@ -164,30 +178,56 @@ export class Link extends EventEmitter {
       if (!this.receiver.ready && this.port) this.port.write("ID\n");
       this.changed();
     } else if (kind === "RUN" && v.kind === "picture") {
-      const s = this.shot(Number(v.run));
+      const s = this.shot(Number(v.run), Number(v.desk));
       if (s) {
         Object.assign(s, { copies: Number(v.copies), airMs: Number(v.ms), rssi: Number(v.rssi), dropped: Number(v.dropped) });
-        if (s.status === "receiving" || s.status === "incomplete") this.recover(s);   // the receiver is done, we are not
+        if (s.status === "receiving") this.recover(s);   // the receiver is done, we are not
       }
-      this.note(text);
+      if (!s || s.to === s.from) this.note(text);
     } else this.note(text);
   }
 
-  /** Frames are missing: tell the receiver which, and have the camera send the picture once more. */
+  /** This picture is not complete: put it in the line of pictures to ask for again. */
   private recover(s: Shot): void {
+    if (this.queue.includes(s) || this.retrying === s) return;
+    if ((s.retries ?? 0) >= MAX_RETRIES) { s.status = s.got ? "incomplete" : "no answer"; return; }
+    this.queue.push(s);
+  }
+
+  /** Ask again for one picture at a time, so cameras do not answer on top of each other. */
+  private pump(now: number): boolean {
+    const r = this.retrying;
+    if (r) {
+      const quiet = now - Math.max(this.retryAt, this.lastFrame.get(`${r.desk}:${r.run}`) ?? 0);
+      if (r.status === "asked" || r.status === "receiving") {
+        if (quiet < 3000) return false;
+        this.retrying = null; this.recover(r);              // nothing came: back in line, or given up
+      } else this.retrying = null;
+    }
+    const s = this.queue.shift();
+    if (!s || !this.port || s.desk === undefined) return false;
+    if (s.status !== "asked" && s.status !== "receiving") return true;
     const part = this.parts.get(`${s.desk}:${s.run}`);
-    if (!this.port || !part || !s.total || s.desk === undefined) return;
-    if ((s.retries ?? 0) >= MAX_RETRIES) { s.status = "incomplete"; return; }
     const missing: number[] = [];
-    for (let i = 0; i < s.total; i++) if (!part.has(i)) missing.push(i);
-    if (!missing.length) return;
+    if (part && s.total) for (let i = 0; i < s.total; i++) if (!part.has(i)) missing.push(i);
     s.retries = (s.retries ?? 0) + 1;
-    s.status = "receiving";
     for (let i = 0; i < missing.length; i += 30) this.port.write(`NEED ${s.run} ${missing.slice(i, i + 30).join(" ")}\n`);
     this.port.write(`MORE ${s.run} ${s.desk} ${s.desk}\n`);
-    this.deadline.set(s.run, Date.now() + SHOT_TIMEOUT_MS);
-    this.lastFrame.set(s.run, Date.now());
-    this.note(`picture ${s.run}: ${missing.length} of ${s.total} frames missing, asking again (try ${s.retries})`);
+    this.retrying = s; this.retryAt = now;
+    this.deadline.set(s.run, now + SHOT_TIMEOUT_MS + this.queue.length * 4000);
+    this.note(`desk ${s.desk}, picture ${s.run}: ${s.total ? `${missing.length} of ${s.total} frames missing` : "nothing received"}, asking again (try ${s.retries})`);
+    return true;
+  }
+
+  /** One line when every desk of a request has an outcome. */
+  private summary(run: number): void {
+    const all = this.shots.filter(s => s.run === run);
+    if (all.length < 2 || this.summed.has(run) || all.some(s => s.status === "asked" || s.status === "receiving")) return;
+    this.summed.add(run);
+    const done = all.filter(s => s.status === "done");
+    const last = Math.max(0, ...done.map(s => s.doneMs ?? 0)), bytes = done.reduce((n, s) => n + (s.bytes ?? 0), 0);
+    const again = all.reduce((n, s) => n + (s.retries ?? 0), 0);
+    this.note(`request ${run}: ${done.length} of ${all.length} pictures, ${(bytes / 1e6).toFixed(2)} MB, last one after ${(last / 1000).toFixed(1)} s, asked again ${again} times`);
   }
 
   private tick(): void {
@@ -196,17 +236,23 @@ export class Link extends EventEmitter {
     const alive = this.receiver.connected && now - this.lastHeard < 6000;
     if (alive !== this.receiver.alive) { this.receiver.alive = alive; dirty = true; }
     for (const s of this.shots) {
-      if (s.status === "receiving" && now - (this.lastFrame.get(s.run) ?? now) > QUIET_MS) { this.recover(s); dirty = true; }
-      if ((s.status === "asked" || s.status === "receiving") && now > (this.deadline.get(s.run) ?? s.asked + SHOT_TIMEOUT_MS)) {
+      if (s.status !== "asked" && s.status !== "receiving") continue;
+      const streamQuiet = now - (this.runFrame.get(s.run) ?? s.asked) > QUIET_MS;      // nobody of this request is sending
+      if (s.status === "receiving" && now - (this.lastFrame.get(`${s.desk}:${s.run}`) ?? now) > QUIET_MS) this.recover(s);
+      else if (s.status === "asked" && s.to > s.from && this.runFrame.has(s.run) && streamQuiet) this.recover(s);   // the others answered, this desk did not
+      if (now > (this.deadline.get(s.run) ?? s.asked + SHOT_TIMEOUT_MS) && !this.queue.includes(s) && this.retrying !== s) {
         s.status = s.status === "asked" ? "no answer" : "incomplete";
         dirty = true;
       }
     }
-    if (this.shots.length > 60) this.shots.length = 60;
-    for (const m of [this.deadline, this.lastFrame]) for (const run of m.keys()) if (!this.shot(run)) m.delete(run);
+    if (this.pump(now)) dirty = true;
+    for (const run of new Set(this.shots.slice(0, 400).map(s => s.run))) this.summary(run);
+    if (this.shots.length > 600) this.shots.length = 600;
+    for (const run of this.deadline.keys()) if (!this.shots.some(s => s.run === run)) { this.deadline.delete(run); this.runFrame.delete(run); this.summed.delete(run); }
     for (const key of this.parts.keys()) {
-      const run = Number(key.split(":")[1]);
-      if (!this.shots.some(s => s.run === run && s.status === "receiving")) this.parts.delete(key);
+      const [desk, run] = key.split(":").map(Number);
+      const s = this.shot(run, desk);
+      if (!s || s.status !== "receiving") { this.parts.delete(key); this.lastFrame.delete(key); }
     }
     if (dirty) this.changed();
   }
