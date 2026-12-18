@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file:; style-src 'self'">
+<title>Camera radio link</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header>
+  <h1>Camera radio link</h1>
+  <span class="pill"><span class="dot" id="dotReceiver"></span><span id="textReceiver">receiver: checking</span></span>
+  <span class="pill"><span class="dot" id="dotNetwork"></span><span id="textNetwork">camera network: unknown</span></span>
+  <span class="pill" id="textBoard">no receiver</span>
+</header>
+<main>
+  <section class="panel">
+    <h2>Ask for a picture</h2>
+    <div class="controls">
+      <label>Desks from <input type="number" id="from" min="1" max="255" value="1"></label>
+      <label>to <input type="number" id="to" min="1" max="255" value="1"></label>
+      <button id="take">Take picture</button>
+      <button id="stop" class="plain" title="Stop repeating and give up on requests still waiting">Stop</button>
+      <button id="reset" class="plain danger" title="Stop, clear this screen and restart the receiver board. Saved pictures stay in the pictures folder.">Reset</button>
+      <label><input type="checkbox" id="auto"> repeat every <input type="number" id="every" min="3" max="600" value="5"> s</label>
+      <span class="note" id="repeatNote"></span>
+      <span class="message" id="message"></span>
+    </div>
+    <div class="view" id="view"><div class="empty">No picture yet. Press "Take picture".</div></div>
+  </section>
+  <aside class="panel">
+    <h2>Selected picture</h2>
+    <table id="info"><tbody><tr><td>Status</td><td>nothing asked yet</td></tr></tbody></table>
+  </aside>
+  <section class="panel wide">
+    <h2>Recent requests</h2>
+    <div class="strip" id="strip"></div>
+  </section>
+  <section class="panel wide">
+    <h2>Link log</h2>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script type="module" src="renderer.js"></script>
+</body>
+</html>
