@@ -1,5 +1,6 @@
 // The page: asks for pictures through window.radio and draws whatever state the main process sends.
 import type { RadioApi, Shot, ShotStatus, State } from "../shared/types";
+import { STAMP_PICTURES } from "../shared/flags.js";
 
 declare global { interface Window { radio: RadioApi; } }
 
@@ -14,6 +15,8 @@ const statusClass = (s: ShotStatus) => (s === "done" ? "done" : s === "asked" ||
 const fileUrl = (p: string) => encodeURI("file://" + p.replace(/\\/g, "/"));
 const seconds = (ms: number) => (ms / 1000).toFixed(2) + " s";
 const clock = (ms: number) => new Date(ms).toLocaleTimeString();
+const clockMs = (ms: number) => { const d = new Date(ms), two = (n: number) => String(n).padStart(2, "0");
+  return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`; };
 
 let state: State | null = null;
 let selected: string | null = null;     // "request:desk" shown in the big view
@@ -39,6 +42,16 @@ function setAuto(): void {
   if (input("auto").checked) timer = window.setInterval(ask, Math.max(3, Number(input("every").value)) * 1000);
 }
 
+/** Temporary (flag STAMP_PICTURES): when the picture was clicked, shown over its right corner. */
+function stamp(s: Shot): HTMLElement {
+  const d = new Date(s.asked), two = (n: number) => String(n).padStart(2, "0");
+  const box = document.createElement("div");
+  box.className = "stamp";
+  box.textContent = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}  ${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")}`;
+  box.title = "Time the picture was asked for (button press). The camera takes it within about a second after.";
+  return box;
+}
+
 function cell(text: string, className?: string): HTMLTableCellElement {
   const td = document.createElement("td");
   if (className) { const span = document.createElement("span"); span.className = className; span.textContent = text; td.append(span); }
@@ -52,8 +65,9 @@ function details(s: Shot): void {
     ["Total time", s.doneMs !== undefined ? seconds(s.doneMs) + " (button press to picture)"
       : s.status === "asked" || s.status === "receiving" ? seconds(Date.now() - s.asked) + " so far" : "no picture", "total"],
     ["Request", `#${s.run}, desk${s.to > s.from ? `s ${s.from} to ${s.to}` : ` ${s.from}`}`],
-    ["Asked at", clock(s.asked)],
+    ["Asked at", clockMs(s.asked)],
   ];
+  if (s.doneMs !== undefined) rows.push(["Received at", clockMs(s.asked + s.doneMs)]);
   if (s.desk !== undefined) rows.push(["From desk", String(s.desk)]);
   if (s.bytes) rows.push(["Size", (s.bytes / 1024).toFixed(1) + " KB"]);
   if (s.total) rows.push(["Frames", `${s.got} of ${s.total}` + (s.copies ? ` (${s.copies} heard with repeats)` : "")]);
@@ -156,6 +170,7 @@ function render(): void {
       const img = document.createElement("img");
       img.src = fileUrl(current.file); img.alt = `picture from desk ${current.desk}`;
       el("view").replaceChildren(img);
+      if (STAMP_PICTURES) el("view").append(stamp(current));
       shownFile = current.file;
     }
   }
