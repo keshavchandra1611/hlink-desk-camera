@@ -48,12 +48,26 @@ export interface Receiver {
   error?: string;
 }
 
+/** What a desk board last reported about itself over Bluetooth (battery, camera supply). */
+export interface DeskReport {
+  desk: number;
+  millivolts: number;     // battery voltage
+  power: boolean;         // camera supply switched on
+  listener: boolean;      // the camera's request listener is running
+  rssi: number;           // dBm at the receiver
+  mac: string;            // the desk board's Bluetooth address
+  at: number;             // ms since 1970
+}
+
 export interface LogLine { time: string; text: string; }
 
 export interface State {
   receiver: Receiver;
   shots: Shot[];
   log: LogLine[];
+  desks: DeskReport[];    // one per desk board heard, lowest desk first
+  askedPower?: string;    // last camera-supply request sent, in words
+  askedLight?: string;    // last light request sent, in words
   features?: string[];    // what the main process can do; the page checks this to notice an app that was not restarted
 }
 
@@ -67,5 +81,9 @@ export interface RadioApi {
   stop(): Promise<void>;
   /** Stop, clear the list and the log, and restart the receiver board. Saved picture files stay. */
   reset(): Promise<void>;
+  /** Ask the desk boards from..to to switch the camera supply. One way: the next battery report shows the result. */
+  power(on: boolean, from: number, to: number): Promise<AskResult>;
+  /** Ask the desk boards from..to to set their RGB light, each colour 0..255 (0 0 0 = off). */
+  light(red: number, green: number, blue: number, from: number, to: number): Promise<AskResult>;
   onState(listener: (state: State) => void): void;
 }

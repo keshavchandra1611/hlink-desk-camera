@@ -12,6 +12,7 @@
   <span class="pill"><span class="dot" id="dotReceiver"></span><span id="textReceiver">receiver: checking</span></span>
   <span class="pill"><span class="dot" id="dotNetwork"></span><span id="textNetwork">camera network: unknown</span></span>
   <span class="pill" id="textBoard">no receiver</span>
+  <span class="pill"><span class="dot" id="dotBattery"></span><span id="textBattery">battery: no report yet</span></span>
 </header>
 <div class="stale" id="stale" hidden>This window was reloaded, but the app behind it is still the old one. Quit the app completely (Cmd+Q, or Ctrl+C in the terminal that runs it) and run <b>npm start</b> again. Until then pictures show as "damaged" and the step times are missing.</div>
 <main>
@@ -37,6 +38,41 @@
       <table id="steps"><tbody><tr><td>No picture yet</td></tr></tbody></table>
     </div>
   </aside>
+  <section class="panel wide">
+    <h2>Desk boards</h2>
+    <div class="deskrow">
+      <div class="deskbox">
+        <h3>Camera supply</h3>
+        <div class="controls">
+          <button id="powerOn">Turn on</button>
+          <button id="powerOff" class="plain danger">Turn off</button>
+        </div>
+        <div class="asked" id="askedPower">nothing asked yet</div>
+      </div>
+      <div class="deskbox">
+        <h3>RGB light</h3>
+        <div class="controls colors">
+          <button class="plain colour" data-rgb="255,0,0"><i class="sw red"></i>Red</button>
+          <button class="plain colour" data-rgb="0,255,0"><i class="sw green"></i>Green</button>
+          <button class="plain colour" data-rgb="0,0,255"><i class="sw blue"></i>Blue</button>
+          <button class="plain colour" data-rgb="255,160,0"><i class="sw yellow"></i>Yellow</button>
+          <button class="plain colour" data-rgb="255,255,255"><i class="sw white"></i>White</button>
+          <input type="color" id="pick" value="#ff8800" title="Any colour">
+          <button id="lightOff" class="plain">Light off</button>
+        </div>
+        <div class="controls bright">
+          <label for="bright">Brightness</label>
+          <input type="range" id="bright" min="1" max="100" value="20">
+          <span id="brightVal">20%</span>
+        </div>
+        <div class="asked" id="askedLight">nothing asked yet</div>
+      </div>
+    </div>
+    <div class="hint">These go to the desks chosen above ("Desks from … to"). The desk boards do not confirm a request; the battery report below shows the camera supply a few seconds later.</div>
+    <span class="message" id="deskMessage"></span>
+    <h3>Battery</h3>
+    <table id="battery"><tbody><tr><td>No desk board heard yet. A board reports every 5 seconds.</td></tr></tbody></table>
+  </section>
   <section class="panel wide" id="desks" hidden>
     <h2>Desks</h2>
     <div class="summary" id="deskSummary"></div>

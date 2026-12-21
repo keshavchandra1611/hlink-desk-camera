@@ -1,6 +1,6 @@
 // The page: asks for pictures through window.radio and draws whatever state the main process sends.
-import type { RadioApi, Shot, ShotStatus, State } from "../shared/types";
-import { STAMP_PICTURES } from "../shared/flags.js";
+import type { AskResult, DeskReport, RadioApi, Shot, ShotStatus, State } from "../shared/types";
+import { BATTERY_CORRECTION, BATTERY_EMPTY_MV, BATTERY_FULL_MV, STAMP_PICTURES } from "../shared/flags.js";
 
 declare global { interface Window { radio: RadioApi; } }
 
@@ -165,7 +165,59 @@ function grid(all: Shot[], current: Shot | undefined): void {
   }));
 }
 
-const NEEDS = ["step-times"];      // what this page expects from the main process
+// ---- desk boards: camera supply, RGB light, battery ----
+const percent = (mv: number) => Math.max(0, Math.min(100, Math.round((mv - BATTERY_EMPTY_MV) * 100 / (BATTERY_FULL_MV - BATTERY_EMPTY_MV))));
+const REPORT_OLD_MS = 20000;            // a board reports every 5 s; older than this is shown as stale
+let lastColour: number[] | null = null;
+let batterySig = "";
+
+async function deskAsk(what: Promise<AskResult>): Promise<void> {
+  const r = await what;
+  el("deskMessage").textContent = r.error ?? "";
+}
+const range = (): [number, number] => [Number(input("from").value), Number(input("to").value)];
+function askLight(rgb: number[] | null): void {
+  lastColour = rgb;
+  const k = Number(input("bright").value) / 100;
+  const c = rgb ? rgb.map(v => (v ? Math.max(1, Math.round(v * k)) : 0)) : [0, 0, 0];
+  void deskAsk(window.radio.light(c[0], c[1], c[2], ...range()));
+}
+el("powerOn").onclick = () => void deskAsk(window.radio.power(true, ...range()));
+el("powerOff").onclick = () => void deskAsk(window.radio.power(false, ...range()));
+document.querySelectorAll<HTMLButtonElement>("button.colour").forEach(b => { b.onclick = () => askLight(b.dataset.rgb!.split(",").map(Number)); });
+el("lightOff").onclick = () => askLight(null);
+input("pick").onchange = () => { const h = input("pick").value; askLight([1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))); };
+input("bright").oninput = () => { el("brightVal").textContent = input("bright").value + "%"; };
+input("bright").onchange = () => { if (lastColour) askLight(lastColour); };   // on release: one request is broadcast for 1.5 s
+
+function battery(reported: DeskReport[]): void {
+  const now = Date.now();
+  const desks = reported.map(d => ({ ...d, millivolts: Math.round(d.millivolts * BATTERY_CORRECTION) }));
+  const lowest = desks.filter(d => now - d.at < REPORT_OLD_MS).sort((a, b) => a.millivolts - b.millivolts)[0];
+  el("dotBattery").className = "dot " + (!lowest ? "" : percent(lowest.millivolts) > 20 ? "ok" : percent(lowest.millivolts) > 5 ? "warn" : "bad");
+  el("textBattery").textContent = !desks.length ? "battery: no report yet" : !lowest ? "battery: no recent report"
+    : `battery: ${(lowest.millivolts / 1000).toFixed(2)} V, ${percent(lowest.millivolts)} %` + (desks.length > 1 ? ` (lowest, desk ${lowest.desk})` : "");
+  const sig = desks.map(d => `${d.desk}:${d.millivolts}:${d.power}:${d.listener}:${d.rssi}:${Math.floor((now - d.at) / 1000)}`).join("|");
+  if (sig === batterySig || !desks.length) return;
+  batterySig = sig;
+  const head = document.createElement("tr");
+  for (const h of ["Desk", "Battery", "Voltage", "Camera supply", "Camera listener", "Signal", "Last report", "Board"]) { const th = document.createElement("th"); th.textContent = h; head.append(th); }
+  const body = document.createElement("tbody");
+  body.append(head);
+  for (const d of desks) {
+    const p = percent(d.millivolts), age = Math.floor((now - d.at) / 1000), tr = document.createElement("tr");
+    const meter = document.createElement("span"), fill = document.createElement("i"), bat = document.createElement("td");
+    meter.className = "meter" + (p <= 5 ? " empty" : p <= 20 ? " low" : ""); fill.style.width = p + "%"; meter.append(fill);
+    bat.append(meter, `${p} %`);
+    const when = cell(age < 2 ? "just now" : `${age} s ago`); if (now - d.at >= REPORT_OLD_MS) when.className = "old";
+    tr.append(cell(String(d.desk)), bat, cell((d.millivolts / 1000).toFixed(2) + " V"), cell(d.power ? "ON" : "OFF"), cell(d.listener ? "running" : "not running"),
+              cell(`${d.rssi} dBm`), when, cell(d.mac));
+    body.append(tr);
+  }
+  el("battery").replaceChildren(body);
+}
+
+const NEEDS = ["step-times", "desk-boards"];      // what this page expects from the main process
 
 function render(): void {
   if (!state) return;
@@ -215,6 +267,11 @@ function render(): void {
       shownFile = current.file;
     }
   }
+  battery(state.desks ?? []);
+  el("askedPower").textContent = state.askedPower ? "Asked: " + state.askedPower : "nothing asked yet";
+  el("askedLight").textContent = state.askedLight ? "Asked: " + state.askedLight : "nothing asked yet";
+  document.querySelectorAll<HTMLButtonElement>("#powerOn, #powerOff, button.colour, #lightOff").forEach(b => { b.disabled = !ok; });
+  input("pick").disabled = !ok; input("bright").disabled = !ok;
   const log = el("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = state.log.map(l => `${l.time}  ${l.text}`).join("\n");
   if (atEnd) log.scrollTop = log.scrollHeight;
@@ -238,5 +295,6 @@ el("reset").onclick = () => {
 input("auto").onchange = setAuto;
 input("every").onchange = setAuto;
 window.radio.onState(s => { state = s; render(); });
+window.setInterval(() => { if (state?.desks?.length) battery(state.desks); }, 1000);   // "last report" keeps counting
 window.setInterval(() => { if (resetting || state?.shots.some(s => s.status === "asked" || s.status === "receiving")) render(); }, 100);   // running clock
 void window.radio.getState().then(s => { state = s; render(); });

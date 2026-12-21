@@ -4,7 +4,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { SerialPort } from "serialport";
 import { PacketParser, parseFrame, parseText, splitTimes } from "./protocol";
-import type { AskResult, LogLine, Receiver, Shot, State } from "../shared/types";
+import type { AskResult, LogLine, Receiver, Shot, State, DeskReport } from "../shared/types";
 
 const BAUD = 921600;
 const SHOT_TIMEOUT_MS = 12000;
@@ -19,6 +19,9 @@ export class Link extends EventEmitter {
   private shots: Shot[] = [];
   private parts = new Map<string, Map<number, Buffer>>();   // "desk:run" -> frame number -> data
   private log: LogLine[] = [];
+  private desks = new Map<number, DeskReport>();           // desk -> its last report
+  private askedPower?: string;
+  private askedLight?: string;
   private nextRun = (Math.floor(Date.now() / 1000) % 60000) + 1;
   private lastHeard = 0;
   private deadline = new Map<number, number>();            // request -> give up at (ms)
@@ -37,7 +40,37 @@ export class Link extends EventEmitter {
   }
 
   state(): State {
-    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times"] };
+    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times", "desk-boards"],
+             desks: [...this.desks.values()].sort((a, b) => a.desk - b.desk), askedPower: this.askedPower, askedLight: this.askedLight };
+  }
+
+  private range(first: number, last: number): string | undefined {
+    if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > 255 || first > last)
+      return "Desk numbers must be 1 to 255, with 'from' not above 'to'.";
+    if (!this.port || !this.receiver.ready) return "The receiver is not connected.";
+    return undefined;
+  }
+  private desksWord(first: number, last: number): string { return first === last ? `desk ${first}` : `desks ${first} to ${last}`; }
+
+  /** Camera supply on or off, through the desk boards. The boards do not answer; their next report shows the state. */
+  power(on: boolean, first: number, last: number): AskResult {
+    const error = this.range(first, last);
+    if (error) return { error };
+    this.port!.write(`POWER ${on ? "on" : "off"} ${first} ${last}\n`);
+    this.askedPower = `${on ? "ON" : "OFF"}, ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
+    this.changed();
+    return {};
+  }
+
+  /** RGB light of the desk boards, each colour 0..255. */
+  light(red: number, green: number, blue: number, first: number, last: number): AskResult {
+    const error = this.range(first, last);
+    if (error) return { error };
+    const c = [red, green, blue].map(v => Math.max(0, Math.min(255, Math.round(v) || 0)));
+    this.port!.write(`LIGHT ${c[0]} ${c[1]} ${c[2]} ${first} ${last}\n`);
+    this.askedLight = `${c.some(v => v) ? `red ${c[0]}, green ${c[1]}, blue ${c[2]}` : "off"}, ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
+    this.changed();
+    return {};
   }
 
   /** Ask desks first..last for a picture. */
@@ -177,6 +210,15 @@ export class Link extends EventEmitter {
       Object.assign(this.receiver, { heard: Number(v.heard), cameraFrames: Number(v.camera), network: v.network === "1", alive: true });
       if (!this.receiver.ready && this.port) this.port.write("ID\n");
       this.changed();
+    } else if (kind === "BAT") {
+      const desk = Number(v.desk), millivolts = Number(v.mv);
+      if (Number.isInteger(desk) && Number.isFinite(millivolts)) {
+        const before = this.desks.get(desk);
+        this.desks.set(desk, { desk, millivolts, power: v.power === "1", listener: v.listener === "1", rssi: Number(v.rssi), mac: v.mac ?? "", at: Date.now() });
+        if (!before) this.note(`desk ${desk} board heard: ${v.mac}, battery ${(millivolts / 1000).toFixed(2)} V`);
+        else if (before.power !== (v.power === "1")) this.note(`desk ${desk}: camera supply is now ${v.power === "1" ? "ON" : "OFF"}`);
+        this.changed();
+      }
     } else if (kind === "RUN" && v.kind === "picture") {
       const s = this.shot(Number(v.run), Number(v.desk));
       if (s) {

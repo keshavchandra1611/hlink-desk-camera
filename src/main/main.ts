@@ -27,6 +27,8 @@ app.whenReady().then(() => {
     setTimeout(() => { pending = false; win?.webContents.send("state", link.state()); }, 100);
   });
   ipcMain.handle("ask", (_e, from: number, to: number) => link.ask(Number(from), Number(to)));
+  ipcMain.handle("power", (_e, on: boolean, from: number, to: number) => link.power(!!on, Number(from), Number(to)));
+  ipcMain.handle("light", (_e, r: number, g: number, b: number, from: number, to: number) => link.light(Number(r), Number(g), Number(b), Number(from), Number(to)));
   ipcMain.handle("getState", () => link.state());
   ipcMain.handle("stop", () => link.stop());
   ipcMain.handle("reset", () => link.reset());
