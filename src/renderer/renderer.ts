@@ -192,12 +192,13 @@ input("bright").onchange = () => { if (lastColour) askLight(lastColour); };   //
 
 function battery(reported: DeskReport[]): void {
   const now = Date.now();
-  const desks = reported.map(d => ({ ...d, millivolts: Math.round(d.millivolts * BATTERY_CORRECTION) }));
+  const desks = reported.map(d => ({ ...d, millivolts: Math.round(d.millivolts * BATTERY_CORRECTION),
+    loadedMillivolts: d.loadedMillivolts === undefined ? undefined : Math.round(d.loadedMillivolts * BATTERY_CORRECTION) }));
   const lowest = desks.filter(d => now - d.at < REPORT_OLD_MS).sort((a, b) => a.millivolts - b.millivolts)[0];
   el("dotBattery").className = "dot " + (!lowest ? "" : percent(lowest.millivolts) > 20 ? "ok" : percent(lowest.millivolts) > 5 ? "warn" : "bad");
   el("textBattery").textContent = !desks.length ? "battery: no report yet" : !lowest ? "battery: no recent report"
     : `battery: ${(lowest.millivolts / 1000).toFixed(2)} V, ${percent(lowest.millivolts)} %` + (desks.length > 1 ? ` (lowest, desk ${lowest.desk})` : "");
-  const sig = desks.map(d => `${d.desk}:${d.millivolts}:${d.power}:${d.listener}:${d.rssi}:${Math.floor((now - d.at) / 1000)}`).join("|");
+  const sig = desks.map(d => `${d.desk}:${d.millivolts}:${d.loadedMillivolts}:${d.power}:${d.listener}:${d.rssi}:${Math.floor((now - d.at) / 1000)}`).join("|");
   if (sig === batterySig || !desks.length) return;
   batterySig = sig;
   const head = document.createElement("tr");
@@ -210,7 +211,7 @@ function battery(reported: DeskReport[]): void {
     meter.className = "meter" + (p <= 5 ? " empty" : p <= 20 ? " low" : ""); fill.style.width = p + "%"; meter.append(fill);
     bat.append(meter, `${p} %`);
     const when = cell(age < 2 ? "just now" : `${age} s ago`); if (now - d.at >= REPORT_OLD_MS) when.className = "old";
-    tr.append(cell(String(d.desk)), bat, cell((d.millivolts / 1000).toFixed(2) + " V"), cell(d.power ? "ON" : "OFF"), cell(d.listener ? "running" : "not running"),
+    tr.append(cell(String(d.desk)), bat, cell((d.millivolts / 1000).toFixed(2) + " V" + (d.loadedMillivolts === undefined ? "" : ` (${(d.loadedMillivolts / 1000).toFixed(2)} V under load)`)), cell(d.power ? "ON" : "OFF"), cell(d.listener ? "running" : "not running"),
               cell(`${d.rssi} dBm`), when, cell(d.mac));
     body.append(tr);
   }

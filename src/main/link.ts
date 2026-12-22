@@ -8,6 +8,9 @@ import type { AskResult, LogLine, Receiver, Shot, State, DeskReport } from "../s
 
 const BAUD = 921600;
 const SHOT_TIMEOUT_MS = 12000;
+const BATTERY_READINGS = 13;       // about one minute of reports (one every 5 s); the middle value is shown
+const BATTERY_DROP_MV = 35;        // voltage drop with the camera supply on, until it has been measured on this desk
+const BATTERY_SETTLE_MS = 6000;    // after a picture the battery needs a moment to come back up
 const MAX_RETRIES = 2;             // times the missing frames of one picture are asked for again
 const QUIET_MS = 2500;             // no frame for this long while frames are missing: ask again
 const ESPRESSIF_VENDOR = "303a";   // ESP32-S3 connected by its own USB port
@@ -21,6 +24,8 @@ export class Link extends EventEmitter {
   private log: LogLine[] = [];
   private desks = new Map<number, DeskReport>();           // desk -> its last report
   private askedPower?: string;
+  private battery = new Map<number, { seen: number[]; on: boolean; drop: number; rest?: number; learned: boolean }>();   // per desk, see "BAT"
+  private busyUntil = 0;                                   // battery readings are left out until then
   private askedLight?: string;
   private nextRun = (Math.floor(Date.now() / 1000) % 60000) + 1;
   private lastHeard = 0;
@@ -211,10 +216,28 @@ export class Link extends EventEmitter {
       if (!this.receiver.ready && this.port) this.port.write("ID\n");
       this.changed();
     } else if (kind === "BAT") {
-      const desk = Number(v.desk), millivolts = Number(v.mv);
-      if (Number.isInteger(desk) && Number.isFinite(millivolts)) {
+      const desk = Number(v.desk), raw = Number(v.mv);
+      if (Number.isInteger(desk) && Number.isFinite(raw)) {
+        // The voltage dips while the camera wakes and sends, so one reading jumps about. Readings taken while a
+        // picture is on its way (or just after) are left out, and the middle value of the last minute is shown.
+        const now = Date.now(), busy = this.shots.some(s => s.status === "asked" || s.status === "receiving");
+        if (busy) this.busyUntil = now + BATTERY_SETTLE_MS;
+        // With the camera supply on, the battery carries a steady load and its voltage sits lower although the charge
+        // is the same. The drop is measured each time the supply is switched on (resting value before, loaded value
+        // after) and added back while it is on, so the figure shown is the battery's resting voltage.
+        const on = v.power === "1", middle = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+        const b = this.battery.get(desk) ?? { seen: [] as number[], on, drop: BATTERY_DROP_MV, rest: undefined as number | undefined, learned: true };
+        if (b.on !== on) {
+          if (on) { b.rest = b.seen.length >= 3 ? middle(b.seen) : undefined; b.learned = b.rest === undefined; }
+          b.on = on; b.seen = [];
+        }
+        if (!busy && now >= this.busyUntil || !b.seen.length) b.seen.push(raw);
+        if (b.seen.length > BATTERY_READINGS) b.seen.shift();
+        if (on && !b.learned && b.seen.length >= 5) { b.drop = Math.max(0, Math.min(400, b.rest! - middle(b.seen))); b.learned = true; }
+        this.battery.set(desk, b);
+        const loaded = middle(b.seen), millivolts = loaded + (on ? b.drop : 0);
         const before = this.desks.get(desk);
-        this.desks.set(desk, { desk, millivolts, power: v.power === "1", listener: v.listener === "1", rssi: Number(v.rssi), mac: v.mac ?? "", at: Date.now() });
+        this.desks.set(desk, { desk, millivolts, loadedMillivolts: on ? loaded : undefined, power: v.power === "1", listener: v.listener === "1", rssi: Number(v.rssi), mac: v.mac ?? "", at: Date.now() });
         if (!before) this.note(`desk ${desk} board heard: ${v.mac}, battery ${(millivolts / 1000).toFixed(2)} V`);
         else if (before.power !== (v.power === "1")) this.note(`desk ${desk}: camera supply is now ${v.power === "1" ? "ON" : "OFF"}`);
         this.changed();

@@ -51,7 +51,8 @@ export interface Receiver {
 /** What a desk board last reported about itself over Bluetooth (battery, camera supply). */
 export interface DeskReport {
   desk: number;
-  millivolts: number;     // battery voltage
+  millivolts: number;     // battery voltage at rest (the drop under the camera's load is added back)
+  loadedMillivolts?: number;   // what the board measures while the camera supply is on
   power: boolean;         // camera supply switched on
   listener: boolean;      // the camera's request listener is running
   rssi: number;           // dBm at the receiver
