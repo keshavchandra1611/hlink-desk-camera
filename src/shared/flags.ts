@@ -4,6 +4,11 @@
 /** Show the time the picture was asked for (button press) in the right corner of the big picture. */
 export const STAMP_PICTURES = true;
 
+/** Wi-Fi version: pictures are fetched from the camera's own web server. Every request must carry the camera's
+ *  classroom ID (the desk board gives it to the camera together with the Wi-Fi login). */
+export const CLASSROOM_ID = "CLASSROOM-101";
+export const CAMERA_PORT = 8081;
+
 /** Battery voltage shown as a percentage: a straight line between these two, cut off at 0 and 100.
  *  Assumed, not measured: a single 3.3 V (LiFePO4-type) cell. Change both when the cell's real curve is known. */
 export const BATTERY_EMPTY_MV = 3000;

@@ -54,7 +54,11 @@ export interface DeskReport {
   millivolts: number;     // battery voltage at rest (the drop under the camera's load is added back)
   loadedMillivolts?: number;   // what the board measures while the camera supply is on
   power: boolean;         // camera supply switched on
-  listener: boolean;      // the camera's request listener is running
+  listener: boolean;      // the camera's link program is running (it has booted)
+  ip?: string;            // the camera's Wi-Fi address, when it has joined
+  className: string;      // class with section, set when the board was flashed; also the camera's classroom ID
+  login: boolean;         // a Wi-Fi login is stored in the board
+  loginSent?: "sending" | "stored" | "not confirmed";   // the login sent from this dashboard: on its way, confirmed by the board's report, or not
   rssi: number;           // dBm at the receiver
   mac: string;            // the desk board's Bluetooth address
   at: number;             // ms since 1970
@@ -69,6 +73,8 @@ export interface State {
   desks: DeskReport[];    // one per desk board heard, lowest desk first
   askedPower?: string;    // last camera-supply request sent, in words
   askedLight?: string;    // last light request sent, in words
+  askedWifi?: string;     // last Wi-Fi radio request sent, in words
+  askedLogin?: string;    // last Wi-Fi login sent to desk boards, in words (never the password)
   features?: string[];    // what the main process can do; the page checks this to notice an app that was not restarted
 }
 
@@ -84,6 +90,20 @@ export interface RadioApi {
   reset(): Promise<void>;
   /** Ask the desk boards from..to to switch the camera supply. One way: the next battery report shows the result. */
   power(on: boolean, from: number, to: number): Promise<AskResult>;
+  /** Ask the desk boards from..to to tell their camera "wifi on" / "wifi off" (radio module powered / unpowered). */
+  camWifi(on: boolean, from: number, to: number): Promise<AskResult>;
+  /** Send a Wi-Fi login to the desk boards with these addresses. They store it and give it to their camera when it asks. */
+  sendLogin(name: string, password: string, macs: string[]): Promise<AskResult>;
+  /** Start or stop the live log of one desk board (it comes in over Bluetooth, slowly, and can have gaps). */
+  boardLogs(mac: string, on: boolean): Promise<AskResult>;
+  onBoardLog(listener: (mac: string, text: string) => void): void;
+  /** The reset button on a desk camera: state 1 pressed, 2 let go before 3 s, 3 held (reset done). */
+  /** Live microphone of one camera (16 kHz, 16-bit, mono, with a 44-byte WAV header first); one at a time. */
+  micStart(ip: string, classroom: string): Promise<AskResult>;
+  micStop(): Promise<AskResult>;
+  onMic(listener: (data: Uint8Array) => void): void;
+  onMicEnd(listener: (why: string) => void): void;
+  onButton(listener: (b: { mac: string; desk: number; className: string; state: number }) => void): void;
   /** Ask the desk boards from..to to set their RGB light, each colour 0..255 (0 0 0 = off). */
   light(red: number, green: number, blue: number, from: number, to: number): Promise<AskResult>;
   /** Ask the desk boards from..to to show the camera's status on their light again (red, blinking orange, green). */

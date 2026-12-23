@@ -2,20 +2,120 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file:; style-src 'self'">
-<title>Camera radio link</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' file: http:; media-src http:; connect-src http:; style-src 'self'">
+<title>Desk cameras over Wi-Fi</title>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 <header>
-  <h1>Camera radio link</h1>
+  <h1>Desk cameras over Wi-Fi</h1>
   <span class="pill"><span class="dot" id="dotReceiver"></span><span id="textReceiver">receiver: checking</span></span>
-  <span class="pill"><span class="dot" id="dotNetwork"></span><span id="textNetwork">camera network: unknown</span></span>
+  <span class="pill"><span class="dot" id="dotNetwork"></span><span id="textNetwork">cameras on Wi-Fi: unknown</span></span>
   <span class="pill" id="textBoard">no receiver</span>
   <span class="pill"><span class="dot" id="dotBattery"></span><span id="textBattery">battery: no report yet</span></span>
 </header>
 <div class="stale" id="stale" hidden>This window was reloaded, but the app behind it is still the old one. Quit the app completely (Cmd+Q, or Ctrl+C in the terminal that runs it) and run <b>npm start</b> again. Until then pictures show as "damaged" and the step times are missing.</div>
 <main>
+  <section class="panel wide">
+    <h2>Classroom</h2>
+    <div class="controls">
+      <label>Class <select id="roomClass"></select></label>
+      <label>Desks in the room <input type="number" id="roomDesks" min="6" max="252" step="6" value="30"></label>
+      <span class="dim" id="roomSummary">No desk board heard yet. A board reports every 5 seconds.</span>
+      <span class="grow"></span>
+      <button id="roomAll" class="plain" title="Camera supply, Wi-Fi radio and light for every desk of the room at once">Whole class…</button>
+    </div>
+    <div class="room" id="room"></div>
+    <div class="legend">
+      <span><i class="key ok"></i>online, configured, camera connected</span><span><i class="key warn"></i>online, but camera not connected or board not configured</span>
+      <span><i class="key offline"></i>offline (board not heard for 12 s)</span><span><i class="key none"></i>no board heard</span>
+    </div>
+    <div class="deskpanel" id="deskPanel" hidden>
+      <div class="deskhead">
+        <strong id="deskTitle"></strong>
+        <span class="grow"></span>
+        <button id="deskShot">Take picture</button>
+        <span class="dim" id="deskShotWhy"></span>
+        <button id="deskLive" class="plain" title="Live pictures from this camera over Wi-Fi, one after the other as fast as the camera makes them">Live view</button>
+        <button id="deskListen" class="plain" title="Live sound from this camera's microphone, over Wi-Fi. One desk at a time; the microphone is on only while you listen.">Listen</button>
+        <button id="deskLogs" class="plain">Logs</button>
+        <button id="deskClose" class="plain">Close</button>
+      </div>
+      <div class="setup" id="deskSetup" hidden>
+        <div class="setuphead"><span class="badge">Not configured</span><strong>Connect this desk to Wi-Fi</strong></div>
+        <div class="setupgrid">
+          <label class="field">Wi-Fi network<input type="text" id="deskWifiName" maxlength="32" autocomplete="off" spellcheck="false" placeholder="Network name"></label>
+          <label class="field">Password<span class="passwrap"><input type="password" id="deskWifiPass" maxlength="63" autocomplete="off" placeholder="Wi-Fi password"><button type="button" id="deskWifiShow" class="plain" title="Show or hide the password">Show</button></span></label>
+          <button id="deskWifiSend">Send to this desk</button>
+        </div>
+        <div class="setupstate" id="deskWifiState"></div>
+        <div class="hint" id="deskWifiHint"></div>
+      </div>
+      <div class="listenbar" id="listenBar" hidden><span class="live"></span><span id="listenText"></span><span class="grow"></span><button id="listenStop" class="plain danger">Stop listening</button></div>
+      <table id="deskFacts"></table>
+      <div class="deskrow">
+      <div class="deskbox">
+        <h3>Camera supply</h3>
+        <div class="controls">
+          <button id="powerOn">Turn on</button>
+          <button id="powerOff" class="plain danger">Turn off</button>
+        </div>
+        <div class="asked" id="askedPower">nothing asked yet</div>
+      </div>
+      <div class="deskbox">
+        <h3>Camera Wi-Fi radio</h3>
+        <div class="controls">
+          <button id="wifiOn" title="The camera powers its Wi-Fi radio and joins with its saved login">Wi-Fi on</button>
+          <button id="wifiOff" class="plain danger" title="The camera unpowers its Wi-Fi radio: lowest idle current, no pictures until it is switched on again">Wi-Fi off</button>
+        </div>
+        <div class="asked" id="askedWifi">nothing asked yet</div>
+      </div>
+      <div class="deskbox">
+        <h3>RGB light</h3>
+        <div class="controls colors">
+          <button class="plain colour" data-rgb="255,0,0"><i class="sw red"></i>Red</button>
+          <button class="plain colour" data-rgb="0,255,0"><i class="sw green"></i>Green</button>
+          <button class="plain colour" data-rgb="0,0,255"><i class="sw blue"></i>Blue</button>
+          <button class="plain colour" data-rgb="255,160,0"><i class="sw yellow"></i>Yellow</button>
+          <button class="plain colour" data-rgb="255,255,255"><i class="sw white"></i>White</button>
+          <input type="color" id="pick" value="#ff8800" title="Any colour">
+          <button id="lightOff" class="plain">Light off</button>
+          <button id="lightAuto" class="plain" title="Back to the board's own status light: red = camera off, orange blinking = camera starting, green = camera ready">Reset to status</button>
+        </div>
+        <div class="controls bright">
+          <label for="bright">Brightness</label>
+          <input type="range" id="bright" min="1" max="100" value="20">
+          <span id="brightVal">20%</span>
+        </div>
+        <div class="asked" id="askedLight">nothing asked yet</div>
+      </div>
+      </div>
+      <div class="hint">Requests go over Bluetooth by desk number and are not confirmed; the board's next report (every 5 seconds) shows the result. A desk with the same number in another class within range acts too.</div>
+      <span class="message" id="deskMessage"></span>
+    </div>
+    <details class="more">
+      <summary>Wi-Fi login for the desk boards</summary>
+      <div class="deskbox">
+        <h3>Wi-Fi login for the desk boards</h3>
+        <div class="controls">
+          <label>Network <input type="text" id="wifiName" maxlength="32" autocomplete="off" spellcheck="false"></label>
+          <label>Password <input type="password" id="wifiPass" maxlength="63" autocomplete="off"></label>
+          <button id="wifiSend" title="Each board shown in the list below stores this login and gives it to its camera when the camera asks">Send to the boards listed below</button>
+        </div>
+        <div class="asked" id="askedLogin">nothing sent yet</div>
+        <div class="hint">Goes sealed over Bluetooth to every board in "All boards heard" below (use its filters to choose), about 8 seconds per board. A camera that already has a login keeps it until its reset button is held for 3 seconds, which also clears the login in its desk board.</div>
+      </div>
+    </details>
+    <details class="more">
+      <summary>All boards heard (table)</summary>
+      <div class="controls filters">
+        <label>Class <select id="filterClass"><option value="">all</option></select></label>
+        <label>Roll <select id="filterRoll"><option value="">all</option></select></label>
+        <span class="dim" id="boardCount"></span>
+      </div>
+      <table id="battery"><tbody><tr><td>No desk board heard yet. A board reports every 5 seconds.</td></tr></tbody></table>
+    </details>
+  </section>
   <section class="panel">
     <h2>Ask for a picture</h2>
     <div class="controls">
@@ -47,42 +147,6 @@
       <table id="steps"><tbody><tr><td>No picture yet</td></tr></tbody></table>
     </div>
   </aside>
-  <section class="panel wide">
-    <h2>Desk boards</h2>
-    <div class="deskrow">
-      <div class="deskbox">
-        <h3>Camera supply</h3>
-        <div class="controls">
-          <button id="powerOn">Turn on</button>
-          <button id="powerOff" class="plain danger">Turn off</button>
-        </div>
-        <div class="asked" id="askedPower">nothing asked yet</div>
-      </div>
-      <div class="deskbox">
-        <h3>RGB light</h3>
-        <div class="controls colors">
-          <button class="plain colour" data-rgb="255,0,0"><i class="sw red"></i>Red</button>
-          <button class="plain colour" data-rgb="0,255,0"><i class="sw green"></i>Green</button>
-          <button class="plain colour" data-rgb="0,0,255"><i class="sw blue"></i>Blue</button>
-          <button class="plain colour" data-rgb="255,160,0"><i class="sw yellow"></i>Yellow</button>
-          <button class="plain colour" data-rgb="255,255,255"><i class="sw white"></i>White</button>
-          <input type="color" id="pick" value="#ff8800" title="Any colour">
-          <button id="lightOff" class="plain">Light off</button>
-          <button id="lightAuto" class="plain" title="Back to the board's own status light: red = camera off, orange blinking = camera starting, green = camera ready">Reset to status</button>
-        </div>
-        <div class="controls bright">
-          <label for="bright">Brightness</label>
-          <input type="range" id="bright" min="1" max="100" value="20">
-          <span id="brightVal">20%</span>
-        </div>
-        <div class="asked" id="askedLight">nothing asked yet</div>
-      </div>
-    </div>
-    <div class="hint">These go to the desks chosen above ("Desks from … to"). Closing the dashboard switches the camera supply of those desks off. The desk boards do not confirm a request; the battery report below shows the camera supply a few seconds later.</div>
-    <span class="message" id="deskMessage"></span>
-    <h3>Battery</h3>
-    <table id="battery"><tbody><tr><td>No desk board heard yet. A board reports every 5 seconds.</td></tr></tbody></table>
-  </section>
   <section class="panel wide" id="desks" hidden>
     <h2>Desks</h2>
     <div class="summary" id="deskSummary"></div>
@@ -93,10 +157,39 @@
     <div class="strip" id="strip"></div>
   </section>
   <section class="panel wide">
-    <h2>Link log</h2>
-    <pre id="log"></pre>
+    <details class="fold"><summary>Link log</summary>
+    <pre id="log"></pre></details>
   </section>
 </main>
 <script type="module" src="renderer.js"></script>
+<div class="modal" id="liveModal" hidden>
+  <div class="live">
+    <div class="termhead"><span id="liveTitle"></span><span class="grow"></span><span class="dim" id="liveRate"></span>
+      <select id="liveSize" title="Smaller pictures arrive faster; larger ones are sharper but fewer per second">
+        <option value="1280">Smooth · 1280×720</option><option value="1920">Sharper · 1920×1080</option><option value="2560">Full · 2560×1440</option>
+      </select>
+      <button id="liveLeft" class="plain" title="Rotate left">⟲</button><button id="liveRight" class="plain" title="Rotate right">⟳</button>
+      <button id="liveMirror" class="plain" title="Mirror: left and right swapped">Mirror</button><button id="liveFlip" class="plain" title="Flip: upside down">Flip</button>
+      <button id="liveListen" class="plain" title="Sound from this camera's microphone together with the live view">Listen</button><button id="liveClose" class="plain">Close</button></div>
+    <div class="livebox" id="liveBox"><canvas id="liveImg"></canvas></div>
+    <div class="termfoot" id="liveNote"></div>
+  </div>
+</div>
+<div class="modal" id="btnModal" hidden>
+  <div class="btnbox" id="btnBox">
+    <div class="btnwho" id="btnWho"></div>
+    <div class="btnbig" id="btnBig"></div>
+    <div class="btnsteps"><i id="btnS1">1</i><i id="btnS2">2</i><i id="btnS3">3</i></div>
+    <div class="btnnote" id="btnNote"></div>
+    <div class="controls"><span class="grow"></span><button id="btnOpen" hidden>Configure this desk</button><button id="btnClose" class="plain">Close</button></div>
+  </div>
+</div>
+<div class="modal" id="logModal" hidden>
+  <div class="term">
+    <div class="termhead"><span id="logTitle"></span><span class="grow"></span><button id="logClear" class="plain">Clear</button><button id="logClose" class="plain">Close</button></div>
+    <pre id="logText"></pre>
+    <div class="termfoot">Live over Bluetooth: connection messages only, a few hundred characters a second, and pieces can be missed.</div>
+  </div>
+</div>
 </body>
 </html>

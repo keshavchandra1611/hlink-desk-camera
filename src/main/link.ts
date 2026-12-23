@@ -5,9 +5,10 @@ import * as path from "node:path";
 import { SerialPort } from "serialport";
 import { PacketParser, parseFrame, parseText, splitTimes } from "./protocol";
 import type { AskResult, LogLine, Receiver, Shot, State, DeskReport } from "../shared/types";
+import { CAMERA_PORT, CLASSROOM_ID } from "../shared/flags";
 
 const BAUD = 921600;
-const SHOT_TIMEOUT_MS = 12000;
+const SHOT_TIMEOUT_MS = 20000;      // Wi-Fi version: wake-up, a new picture and its download
 const BATTERY_READINGS = 13;       // about one minute of reports (one every 5 s); the middle value is shown
 const BATTERY_DROP_MV = 35;        // voltage drop with the camera supply on, until it has been measured on this desk
 const BATTERY_SETTLE_MS = 6000;    // after a picture the battery needs a moment to come back up
@@ -22,11 +23,18 @@ export class Link extends EventEmitter {
   private shots: Shot[] = [];
   private parts = new Map<string, Map<number, Buffer>>();   // "desk:run" -> frame number -> data
   private log: LogLine[] = [];
-  private desks = new Map<number, DeskReport>();           // desk -> its last report
+  private desks = new Map<string, DeskReport>();           // desk board address -> its last report
   private askedPower?: string;
-  private battery = new Map<number, { seen: number[]; on: boolean; drop: number; rest?: number; learned: boolean }>();   // per desk, see "BAT"
+  private battery = new Map<string, { seen: number[]; on: boolean; drop: number; rest?: number; learned: boolean }>();   // per desk, see "BAT"
   private busyUntil = 0;                                   // battery readings are left out until then
   private askedLight?: string;
+  private askedWifi?: string;
+  private askedLogin?: string;
+  private oldCamera = new Set<string>();                   // addresses of cameras whose firmware has no /shot.jpg
+  private loginQueue: { mac: string; line: string }[] = [];   // logins waiting to go out, one board at a time
+  private loginBusy?: { mac: string; until: number };
+  private loginSent = new Map<string, { id?: number; at: number }>();   // board -> number of the login message sent to it
+  private logWanted = new Map<string, { next?: number; asked: number }>();   // boards whose log window is open
   private nextRun = (Math.floor(Date.now() / 1000) % 60000) + 1;
   private lastHeard = 0;
   private deadline = new Map<number, number>();            // request -> give up at (ms)
@@ -45,8 +53,8 @@ export class Link extends EventEmitter {
   }
 
   state(): State {
-    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times", "desk-boards"],
-             desks: [...this.desks.values()].sort((a, b) => a.desk - b.desk), askedPower: this.askedPower, askedLight: this.askedLight };
+    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times", "desk-boards", "wifi", "boards", "button", "mic"],
+             desks: [...this.desks.values()].sort((a, b) => a.className.localeCompare(b.className) || a.desk - b.desk || a.mac.localeCompare(b.mac)), askedPower: this.askedPower, askedLight: this.askedLight, askedWifi: this.askedWifi, askedLogin: this.askedLogin };
   }
 
   private range(first: number, last: number): string | undefined {
@@ -64,6 +72,46 @@ export class Link extends EventEmitter {
     this.port!.write(`POWER ${on ? "on" : "off"} ${first} ${last}\n`);
     this.askedPower = `${on ? "ON" : "OFF"}, ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
     this.changed();
+    return {};
+  }
+
+  /** The camera's Wi-Fi radio on or off: the desk boards type "wifi on" / "wifi off" to their camera. Off unpowers the
+   *  radio module (lowest idle current, camera not reachable); on powers it and joins with the saved login. */
+  camWifi(on: boolean, first: number, last: number): AskResult {
+    const error = this.range(first, last);
+    if (error) return { error };
+    this.port!.write(`WIFI ${on ? "on" : "off"} ${first} ${last}\n`);
+    this.askedWifi = `${on ? "ON" : "OFF"}, ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
+    this.changed();
+    return {};
+  }
+
+  private target(mac: string): string { return mac.replace(/:/g, "").slice(-6).toLowerCase(); }
+
+  /** Wi-Fi login for desk boards. The receiver seals it and broadcasts it to one board at a time (about 8 s each);
+   *  a board's next report says whether it stored exactly this login. The password is kept nowhere here. */
+  sendLogin(name: string, password: string, macs: string[]): AskResult {
+    if (!this.port || !this.receiver.ready) return { error: "The receiver is not connected." };
+    const n = Buffer.from(name, "utf8"), p = Buffer.from(password, "utf8");
+    if (n.length < 1 || n.length > 32) return { error: "The Wi-Fi name must be 1 to 32 characters." };
+    if (p.length > 63 || (p.length > 0 && p.length < 8)) return { error: "The Wi-Fi password must be 8 to 63 characters (or empty for an open network)." };
+    const boards = macs.filter(m => this.desks.has(m));
+    if (!boards.length) return { error: "No desk board chosen." };
+    for (const mac of boards) {
+      this.loginQueue = this.loginQueue.filter(q => q.mac !== mac);
+      this.loginQueue.push({ mac, line: `CFG ${this.target(mac)} ${n.toString("hex")} ${p.length ? p.toString("hex") : "-"}\n` });
+      this.loginSent.set(mac, { at: Date.now() });
+    }
+    this.askedLogin = `network "${name}" to ${boards.length} board${boards.length === 1 ? "" : "s"}, ${new Date().toLocaleTimeString()}`;
+    this.note(`Wi-Fi login for network "${name}": sending to ${boards.length} desk board${boards.length === 1 ? "" : "s"}`);
+    return {};
+  }
+
+  /** Live log of one desk board: asked for now and again every 30 s while wanted (the board stops by itself after 60 s). */
+  boardLogs(mac: string, on: boolean): AskResult {
+    if (!this.port || !this.receiver.ready) return { error: "The receiver is not connected." };
+    if (on) this.logWanted.set(mac, { asked: Date.now() }); else this.logWanted.delete(mac);
+    this.port.write(`LOGS ${on ? "on" : "off"} ${this.target(mac)}\n`);
     return {};
   }
 
@@ -90,21 +138,84 @@ export class Link extends EventEmitter {
     return {};
   }
 
-  /** Ask desks first..last for a picture. */
+  /** Ask desks first..last for a picture. Wi-Fi version: each camera is asked directly over Wi-Fi, at the address
+   *  its desk board reported: wake up and capture (/start), the next new picture (/next.jpg), back to sleep (/stop). */
   ask(first: number, last: number): AskResult {
     if (!Number.isInteger(first) || !Number.isInteger(last) || first < 1 || last > 255 || first > last)
       return { error: "Desk numbers must be 1 to 255, with 'from' not above 'to'." };
-    if (!this.port || !this.receiver.ready) return { error: "The receiver is not connected." };
+    // only desks whose board is heard now and whose camera is on Wi-Fi are asked; the others are left out
+    const now = Date.now(), fresh: Shot[] = [];
+    const ready = new Set([...this.desks.values()].filter(d => now - d.at < 12000 && d.power && d.listener && d.ip).map(d => d.desk));
+    const asked = [...ready].filter(n => n >= first && n <= last);
+    if (!asked.length) return { error: first === last ? `Desk ${first}: its camera is not on Wi-Fi, nothing asked.` : `No camera on Wi-Fi among desks ${first} to ${last}, nothing asked.` };
     const run = this.nextRun;
     this.nextRun = (this.nextRun % 60000) + 1;
-    const now = Date.now(), fresh: Shot[] = [];
-    for (let desk = first; desk <= last; desk++) fresh.push({ run, from: first, to: last, desk, asked: now, status: "asked" });
+    for (let desk = first; desk <= last; desk++) if (ready.has(desk)) fresh.push({ run, from: first, to: last, desk, asked: now, status: "asked" });
     this.shots.unshift(...fresh);                           // one entry per desk asked
-    this.deadline.set(run, now + SHOT_TIMEOUT_MS + (last - first) * 1500);
-    this.port.write(`SHOT ${run} ${first} ${last}\n`);
-    if (last > first) this.note(`asked desks ${first} to ${last} (request ${run})`);
+    this.deadline.set(run, now + SHOT_TIMEOUT_MS);
+    if (last > first) this.note(`asked desks ${first} to ${last} (request ${run}): ${asked.length} with a camera on Wi-Fi`);
+    if (this.port && this.receiver.ready) this.port.write(`SHOT ${run} ${first} ${last}\n`);   // desk boards switch a sleeping camera's radio on
+    for (const s of fresh) void this.fetchPicture(s);
     this.changed();
     return { run };
+  }
+
+  private async fetchPicture(s: Shot): Promise<void> {
+    const waiting = () => s.status === "asked" || s.status === "receiving";
+    const fail = (why: string) => { if (waiting()) { s.status = "no answer"; this.note(`desk ${s.desk}, picture ${s.run}: ${why}`); } };
+    const boards = [...this.desks.values()].filter(d => d.desk === s.desk).sort((x, y) => y.at - x.at);
+    const board = boards.find(d => d.ip) ?? boards[0], ip = board?.ip;
+    if (!ip) return fail(board ? "the camera has not joined Wi-Fi (its desk board reports no address)" : "no report from this desk's board yet, so the camera's address is not known");
+    const url = (what: string) => `http://${ip}:${CAMERA_PORT}/${what}?classroomId=${encodeURIComponent(board.className || CLASSROOM_ID)}`;
+    const get = (what: string, ms: number) => fetch(url(what), { signal: AbortSignal.timeout(ms), cache: "no-store" });
+    try {
+      // One request: the camera wakes, takes one picture, sends it and goes back to sleep by itself (GET /shot.jpg).
+      // A camera with older firmware does not know it; that one is asked the old way (start, next.jpg, stop).
+      let picture: Buffer | undefined;
+      if (!this.oldCamera.has(ip)) {
+        for (let attempt = 0; attempt < 2 && waiting() && !picture; attempt++) {
+          const r = await get("shot.jpg", 12000);
+          if (r.status === 204) continue;                   // no new picture in time: ask once more
+          if (!r.ok || !(r.headers.get("content-type") ?? "").startsWith("image/jpeg")) {
+            if (r.status === 403) return fail(`the camera at ${ip} refused the request (${(await r.text()).trim().slice(0, 120)})`);
+            this.oldCamera.add(ip); this.note(`desk ${s.desk}: the camera at ${ip} has older firmware, asking with three requests`);
+            break;
+          }
+          if (s.status === "asked") { s.status = "receiving"; s.firstMs = Date.now() - s.asked; this.changed(); }
+          picture = Buffer.from(await r.arrayBuffer());
+        }
+      }
+      if (this.oldCamera.has(ip)) {
+        try {
+          const started = await get("start", 5000);
+          if (!started.ok) return fail(`the camera at ${ip} refused the request (${started.status} ${(await started.text()).trim().slice(0, 120)})`);
+          for (let attempt = 0; attempt < 3 && waiting() && !picture; attempt++) {
+            const r = await get("next.jpg", 12000);
+            if (r.status === 204) continue;
+            if (!r.ok) return fail(`the camera at ${ip} answered ${r.status} for the picture`);
+            if (s.status === "asked") { s.status = "receiving"; s.firstMs = Date.now() - s.asked; this.changed(); }
+            picture = Buffer.from(await r.arrayBuffer());
+          }
+        } finally { get("stop", 4000).catch(() => undefined); }   // back to the deep-sleep clock, whatever happened
+      }
+      if (!picture) return fail(`the camera at ${ip} is awake but gave no new picture`);
+      if (waiting()) { this.save(s, picture); if (s.to === s.from) this.note(`picture ${s.run} from desk ${s.desk} (${ip}): ${picture.length} bytes in ${s.doneMs} ms`); }
+    } catch (e) {
+      const m = e instanceof Error ? (e.name === "TimeoutError" ? "no answer in time" : (e.cause instanceof Error ? e.cause.message : e.message)) : String(e);
+      fail(`the camera at ${ip} could not be reached over Wi-Fi (${m})`);
+    } finally {
+      this.changed();
+    }
+  }
+
+  private save(s: Shot, picture: Buffer, times?: Shot["cam"]): void {
+    const d = new Date(), two = (n: number) => String(n).padStart(2, "0");               // local time
+    const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
+    const file = path.join(this.pictureDir, `${stamp}_desk${s.desk}_${s.run}.jpg`);
+    fs.writeFileSync(file, picture);
+    const jpeg = picture.length > 4 && picture[0] === 0xff && picture[1] === 0xd8 &&
+                 picture[picture.length - 2] === 0xff && picture[picture.length - 1] === 0xd9;
+    Object.assign(s, { status: jpeg ? "done" : "damaged", file, doneMs: Date.now() - s.asked, bytes: picture.length, cam: times });
   }
 
   /** Give up on every request still waiting; frames that arrive later for them are ignored. */
@@ -208,13 +319,7 @@ export class Link extends EventEmitter {
     for (let i = 0; i < total; i++) pieces.push(part.get(i) ?? Buffer.alloc(0));
     const { picture, times } = splitTimes(Buffer.concat(pieces).subarray(0, size));   // step times from the camera, if any
     this.parts.delete(key);
-    const d = new Date(), two = (n: number) => String(n).padStart(2, "0");               // local time
-    const stamp = `${d.getFullYear()}${two(d.getMonth() + 1)}${two(d.getDate())}-${two(d.getHours())}${two(d.getMinutes())}${two(d.getSeconds())}`;
-    const file = path.join(this.pictureDir, `${stamp}_desk${s.desk}_${s.run}.jpg`);
-    fs.writeFileSync(file, picture);
-    const jpeg = picture.length > 4 && picture[0] === 0xff && picture[1] === 0xd8 &&
-                 picture[picture.length - 2] === 0xff && picture[picture.length - 1] === 0xd9;
-    Object.assign(s, { status: jpeg ? "done" : "damaged", file, doneMs: Date.now() - s.asked, bytes: picture.length, cam: times });
+    this.save(s, picture, times);
     if (s.to === s.from) this.note(`picture ${s.run} from desk ${s.desk}: ${size} bytes in ${s.doneMs} ms`);
   }
 
@@ -238,7 +343,8 @@ export class Link extends EventEmitter {
         // is the same. The drop is measured each time the supply is switched on (resting value before, loaded value
         // after) and added back while it is on, so the figure shown is the battery's resting voltage.
         const on = v.power === "1", middle = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-        const b = this.battery.get(desk) ?? { seen: [] as number[], on, drop: BATTERY_DROP_MV, rest: undefined as number | undefined, learned: true };
+        const mac = v.mac ?? `desk-${desk}`;
+        const b = this.battery.get(mac) ?? { seen: [] as number[], on, drop: BATTERY_DROP_MV, rest: undefined as number | undefined, learned: true };
         if (b.on !== on) {
           if (on) { b.rest = b.seen.length >= 3 ? middle(b.seen) : undefined; b.learned = b.rest === undefined; }
           b.on = on; b.seen = [];
@@ -246,14 +352,48 @@ export class Link extends EventEmitter {
         if (!busy && now >= this.busyUntil || !b.seen.length) b.seen.push(raw);
         if (b.seen.length > BATTERY_READINGS) b.seen.shift();
         if (on && !b.learned && b.seen.length >= 5) { b.drop = Math.max(0, Math.min(400, b.rest! - middle(b.seen))); b.learned = true; }
-        this.battery.set(desk, b);
+        this.battery.set(mac, b);
         const loaded = middle(b.seen), millivolts = loaded + (on ? b.drop : 0);
-        const before = this.desks.get(desk);
-        this.desks.set(desk, { desk, millivolts, loadedMillivolts: on ? loaded : undefined, power: v.power === "1", listener: v.listener === "1", rssi: Number(v.rssi), mac: v.mac ?? "", at: Date.now() });
-        if (!before) this.note(`desk ${desk} board heard: ${v.mac}, battery ${(millivolts / 1000).toFixed(2)} V`);
-        else if (before.power !== (v.power === "1")) this.note(`desk ${desk}: camera supply is now ${v.power === "1" ? "ON" : "OFF"}`);
+        const before = this.desks.get(mac);
+        const ip = v.ip && v.ip !== "0.0.0.0" ? v.ip : undefined;
+        const login = v.login === "1", sent = this.loginSent.get(mac);
+        const loginSent = !sent ? undefined : login && sent.id !== undefined && Number(v.cred) === sent.id ? "stored" as const
+          : this.loginQueue.some(q => q.mac === mac) || this.loginBusy?.mac === mac || Date.now() - sent.at < 15000 ? "sending" as const : "not confirmed" as const;
+        if (before?.loginSent === "sending" && loginSent === "stored") this.note(`desk ${desk} (${mac}): Wi-Fi login stored in the board`);
+        this.desks.set(mac, { desk, className: v.class ?? "", login, loginSent, millivolts, loadedMillivolts: on ? loaded : undefined, power: v.power === "1", listener: v.listener === "1", rssi: Number(v.rssi), mac, ip, at: Date.now() });
+        if (!before) this.note(`desk ${desk}${v.class ? `, class ${v.class}` : ""} board heard: ${v.mac}, battery ${(millivolts / 1000).toFixed(2)} V`);
+        else if (before.ip !== ip) this.note(ip ? `desk ${desk}: camera is on Wi-Fi at ${ip}` : `desk ${desk}: camera is no longer on Wi-Fi`);
+        if (before && before.power !== (v.power === "1")) this.note(`desk ${desk}: camera supply is now ${v.power === "1" ? "ON" : "OFF"}`);
         this.changed();
       }
+    } else if (kind === "LOG") {
+      const want = this.logWanted.get(v.mac ?? ""), off = Number(v.off);
+      if (!want || !v.hex || !Number.isInteger(off)) return;
+      const data = Buffer.from(v.hex, "hex");
+      let text = data.toString("latin1");
+      if (want.next !== undefined) {
+        const ahead = (off - want.next) & 0xffff;             // positions count up and wrap at 65536
+        if (ahead >= 0x8000) { const over = 0x10000 - ahead; if (over >= data.length) return; text = text.slice(over); }   // seen already
+        else if (ahead > 0) text = `\n   … ${ahead} characters missed …\n` + text;
+      }
+      want.next = (off + data.length) & 0xffff;
+      this.emit("boardLog", v.mac, text);
+    } else if (kind === "BTN") {                              // the reset button on a desk camera: 1 pressed, 2 let go early, 3 reset done
+      const d = this.desks.get(v.mac ?? ""), st = Number(v.state);
+      const desk = d?.desk ?? Number(v.desk), cls = d?.className ?? "";
+      this.note(`desk ${desk}${cls ? `, class ${cls}` : ""}: camera reset button ${st === 1 ? "pressed" : st === 2 ? "let go early: cancelled" : "held: Wi-Fi login erased in camera and board"}`);
+      if (st === 3 && v.mac) {                              // reset done: the login sent earlier is gone, so its "sent" state goes too
+        this.loginSent.delete(v.mac); this.loginQueue = this.loginQueue.filter(q => q.mac !== v.mac);
+        if (d) { d.login = false; d.loginSent = undefined; d.ip = undefined; this.changed(); }
+      }
+      this.emit("button", { mac: v.mac ?? "", desk, className: cls, state: st });
+    } else if (kind === "CFG") {
+      const busy = this.loginBusy;
+      if (busy && v.id !== undefined && v.target) { const sent = this.loginSent.get(busy.mac); if (sent) sent.id = Number(v.id); }
+      if (busy && text.includes("done")) this.loginBusy = undefined;
+      if (v.error) { this.note(`Wi-Fi login not sent: ${v.error}`); this.loginBusy = undefined; }
+    } else if (kind === "LOGS" || kind === "ASK") {
+      // echoes of what was asked: nothing to show
     } else if (kind === "RUN" && v.kind === "picture") {
       const s = this.shot(Number(v.run), Number(v.desk));
       if (s) {
@@ -323,6 +463,12 @@ export class Link extends EventEmitter {
       }
     }
     if (this.pump(now)) dirty = true;
+    if (this.loginBusy && now > this.loginBusy.until) this.loginBusy = undefined;
+    if (!this.loginBusy && this.loginQueue.length && this.port) {
+      const next = this.loginQueue.shift()!;
+      this.port.write(next.line); this.loginBusy = { mac: next.mac, until: now + 12000 }; this.loginSent.set(next.mac, { at: now });
+    }
+    for (const [mac, w] of this.logWanted) if (now - w.asked > 30000 && this.port && !this.loginBusy) { w.asked = now; this.port.write(`LOGS on ${this.target(mac)}\n`); }
     for (const run of new Set(this.shots.slice(0, 400).map(s => s.run))) this.summary(run);
     if (this.shots.length > 600) this.shots.length = 600;
     for (const run of this.deadline.keys()) if (!this.shots.some(s => s.run === run)) { this.deadline.delete(run); this.runFrame.delete(run); this.summed.delete(run); }
