@@ -28,6 +28,15 @@
       <span class="note" id="repeatNote"></span>
       <span class="message" id="message"></span>
     </div>
+    <div class="controls turn">
+      <span class="dim">Picture view</span>
+      <button id="rotLeft" class="plain" title="Turn the picture a quarter turn to the left">Rotate left</button>
+      <button id="rotRight" class="plain" title="Turn the picture a quarter turn to the right">Rotate right</button>
+      <button id="mirror" class="plain" title="Swap left and right">Mirror</button>
+      <button id="flip" class="plain" title="Swap top and bottom">Flip</button>
+      <button id="straight" class="plain" title="Show the picture as the camera sent it">As sent</button>
+      <span class="dim" id="turnNote"></span>
+    </div>
     <div class="view" id="view"><div class="empty">No picture yet. Press "Take picture".</div></div>
   </section>
   <aside class="panel">
@@ -59,6 +68,7 @@
           <button class="plain colour" data-rgb="255,255,255"><i class="sw white"></i>White</button>
           <input type="color" id="pick" value="#ff8800" title="Any colour">
           <button id="lightOff" class="plain">Light off</button>
+          <button id="lightAuto" class="plain" title="Back to the board's own status light: red = camera off, orange blinking = camera starting, green = camera ready">Reset to status</button>
         </div>
         <div class="controls bright">
           <label for="bright">Brightness</label>
@@ -68,7 +78,7 @@
         <div class="asked" id="askedLight">nothing asked yet</div>
       </div>
     </div>
-    <div class="hint">These go to the desks chosen above ("Desks from … to"). The desk boards do not confirm a request; the battery report below shows the camera supply a few seconds later.</div>
+    <div class="hint">These go to the desks chosen above ("Desks from … to"). Closing the dashboard switches the camera supply of those desks off. The desk boards do not confirm a request; the battery report below shows the camera supply a few seconds later.</div>
     <span class="message" id="deskMessage"></span>
     <h3>Battery</h3>
     <table id="battery"><tbody><tr><td>No desk board heard yet. A board reports every 5 seconds.</td></tr></tbody></table>

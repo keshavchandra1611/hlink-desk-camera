@@ -86,5 +86,9 @@ export interface RadioApi {
   power(on: boolean, from: number, to: number): Promise<AskResult>;
   /** Ask the desk boards from..to to set their RGB light, each colour 0..255 (0 0 0 = off). */
   light(red: number, green: number, blue: number, from: number, to: number): Promise<AskResult>;
+  /** Ask the desk boards from..to to show the camera's status on their light again (red, blinking orange, green). */
+  lightAuto(from: number, to: number): Promise<AskResult>;
+  /** Tell the app which desks are chosen, so it can switch their camera supply off when it is closed. */
+  setRange(from: number, to: number): void;
   onState(listener: (state: State) => void): void;
 }

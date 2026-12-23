@@ -67,11 +67,23 @@ export class Link extends EventEmitter {
     return {};
   }
 
+  /** Hand the RGB light back to the desk boards: red = camera off, orange blinking = starting, green = ready.
+   *  Goes out as the colour 1 1 1, which the desk boards read as "automatic". */
+  lightAuto(first: number, last: number): AskResult {
+    const error = this.range(first, last);
+    if (error) return { error };
+    this.port!.write(`LIGHT 1 1 1 ${first} ${last}\n`);
+    this.askedLight = `automatic (camera status), ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
+    this.changed();
+    return {};
+  }
+
   /** RGB light of the desk boards, each colour 0..255. */
   light(red: number, green: number, blue: number, first: number, last: number): AskResult {
     const error = this.range(first, last);
     if (error) return { error };
     const c = [red, green, blue].map(v => Math.max(0, Math.min(255, Math.round(v) || 0)));
+    if (c.join() === "1,1,1") c.fill(2);                      // 1 1 1 is kept for "automatic" (lightAuto below)
     this.port!.write(`LIGHT ${c[0]} ${c[1]} ${c[2]} ${first} ${last}\n`);
     this.askedLight = `${c.some(v => v) ? `red ${c[0]}, green ${c[1]}, blue ${c[2]}` : "off"}, ${this.desksWord(first, last)}, ${new Date().toLocaleTimeString()}`;
     this.changed();

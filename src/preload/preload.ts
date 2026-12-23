@@ -9,6 +9,8 @@ const api: RadioApi = {
   reset: () => ipcRenderer.invoke("reset"),
   power: (on, from, to) => ipcRenderer.invoke("power", on, from, to),
   light: (red, green, blue, from, to) => ipcRenderer.invoke("light", red, green, blue, from, to),
+  lightAuto: (from, to) => ipcRenderer.invoke("lightAuto", from, to),
+  setRange: (from, to) => ipcRenderer.send("range", from, to),
   onState: listener => { ipcRenderer.on("state", (_e, state: State) => listener(state)); },
 };
 contextBridge.exposeInMainWorld("radio", api);

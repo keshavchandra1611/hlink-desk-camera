@@ -8,6 +8,8 @@ const portArg = process.argv.find(a => a.startsWith("--port="))?.slice(7) || pro
 
 let win: BrowserWindow | null = null;
 let link: Link;
+let desks: [number, number] = [1, 1];                               // "Desks from ... to" on the page, kept up to date by the page
+let leaving = false;
 
 function createWindow(): void {
   win = new BrowserWindow({
@@ -28,7 +30,9 @@ app.whenReady().then(() => {
   });
   ipcMain.handle("ask", (_e, from: number, to: number) => link.ask(Number(from), Number(to)));
   ipcMain.handle("power", (_e, on: boolean, from: number, to: number) => link.power(!!on, Number(from), Number(to)));
+  ipcMain.handle("lightAuto", (_e, from: number, to: number) => link.lightAuto(Number(from), Number(to)));
   ipcMain.handle("light", (_e, r: number, g: number, b: number, from: number, to: number) => link.light(Number(r), Number(g), Number(b), Number(from), Number(to)));
+  ipcMain.on("range", (_e, from: number, to: number) => { desks = [Number(from) || 1, Number(to) || Number(from) || 1]; });
   ipcMain.handle("getState", () => link.state());
   ipcMain.handle("stop", () => link.stop());
   ipcMain.handle("reset", () => link.reset());
@@ -37,3 +41,16 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => app.quit());
+
+// Closing the dashboard switches the camera supply off on the desks chosen on the page. The receiver board
+// broadcasts the request for 1.5 s by itself, so the app waits 2 s before it lets go of the serial port.
+app.on("before-quit", e => {
+  if (leaving || !link) return;
+  leaving = true;
+  const r = link.power(false, desks[0], desks[1]);
+  console.log(r.error ? `closing: camera supply not switched off (${r.error})` : `closing: camera supply off asked for desks ${desks[0]} to ${desks[1]}`);
+  if (r.error) return;                                               // no receiver: nothing to send, quit at once
+  e.preventDefault();
+  setTimeout(() => app.quit(), 2000);
+});
+for (const sig of ["SIGINT", "SIGTERM"] as const) process.on(sig, () => app.quit());   // Ctrl+C in the terminal goes the same way

@@ -28,6 +28,43 @@ let shownFile = "";
 let resetting = false;               // Reset pressed, receiver board not back yet
 let resetAt = 0;
 
+// How the big picture is shown: quarter turns, mirror (left-right) and flip (top-bottom), remembered per desk on
+// this computer. Only the view changes; the saved picture file stays as the camera sent it.
+interface Turn { rot: number; mirror: boolean; flip: boolean }
+let viewDesk = 1;
+function turnOf(desk: number): Turn {
+  try { const t = JSON.parse(localStorage.getItem(`turn:${desk}`) ?? "null") as Turn | null; if (t) return { rot: (Number(t.rot) || 0) % 360, mirror: !!t.mirror, flip: !!t.flip }; } catch { /* default below */ }
+  return { rot: 0, mirror: false, flip: false };
+}
+function setTurn(change: (t: Turn) => Turn): void {
+  localStorage.setItem(`turn:${viewDesk}`, JSON.stringify(change(turnOf(viewDesk))));
+  shownFile = ""; render();
+}
+function turnButtons(): void {
+  const t = turnOf(viewDesk);
+  el("mirror").classList.toggle("on", t.mirror); el("flip").classList.toggle("on", t.flip);
+  const words = [t.rot ? `turned ${t.rot}°` : "", t.mirror ? "mirrored" : "", t.flip ? "flipped" : ""].filter(Boolean);
+  el("turnNote").textContent = `desk ${viewDesk}: ` + (words.length ? words.join(", ") : "as sent");
+}
+function picture(file: string, alt: string, t: Turn): HTMLElement {
+  const img = document.createElement("img");
+  img.alt = alt;
+  if (t.rot || t.mirror || t.flip) img.onload = () => {
+    const w = img.naturalWidth, h = img.naturalHeight, side = t.rot % 180 !== 0;
+    const c = document.createElement("canvas");
+    c.width = side ? h : w; c.height = side ? w : h;
+    const g = c.getContext("2d");
+    if (!g) return;
+    g.translate(c.width / 2, c.height / 2);
+    g.scale(t.mirror ? -1 : 1, t.flip ? -1 : 1);       // mirror and flip apply to the picture as it is seen
+    g.rotate(t.rot * Math.PI / 180);
+    g.drawImage(img, -w / 2, -h / 2);
+    img.replaceWith(c);
+  };
+  img.src = fileUrl(file);
+  return img;
+}
+
 async function ask(): Promise<void> {
   if (state?.shots.some(s => s.status === "asked" || s.status === "receiving")) return;   // one at a time
   el("message").textContent = "";
@@ -186,6 +223,7 @@ el("powerOn").onclick = () => void deskAsk(window.radio.power(true, ...range()))
 el("powerOff").onclick = () => void deskAsk(window.radio.power(false, ...range()));
 document.querySelectorAll<HTMLButtonElement>("button.colour").forEach(b => { b.onclick = () => askLight(b.dataset.rgb!.split(",").map(Number)); });
 el("lightOff").onclick = () => askLight(null);
+el("lightAuto").onclick = () => { lastColour = null; void deskAsk(window.radio.lightAuto(...range())); };
 input("pick").onchange = () => { const h = input("pick").value; askLight([1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16))); };
 input("bright").oninput = () => { el("brightVal").textContent = input("bright").value + "%"; };
 input("bright").onchange = () => { if (lastColour) askLight(lastColour); };   // on release: one request is broadcast for 1.5 s
@@ -261,9 +299,9 @@ function render(): void {
     details(current);
     steps(current);
     if (current.file && current.file !== shownFile) {
-      const img = document.createElement("img");
-      img.src = fileUrl(current.file); img.alt = `picture from desk ${current.desk}`;
-      el("view").replaceChildren(img);
+      viewDesk = current.desk ?? viewDesk;
+      el("view").replaceChildren(picture(current.file, `picture from desk ${current.desk}`, turnOf(viewDesk)));
+      turnButtons();
       if (STAMP_PICTURES) el("view").append(stamp(current));
       shownFile = current.file;
     }
@@ -271,7 +309,7 @@ function render(): void {
   battery(state.desks ?? []);
   el("askedPower").textContent = state.askedPower ? "Asked: " + state.askedPower : "nothing asked yet";
   el("askedLight").textContent = state.askedLight ? "Asked: " + state.askedLight : "nothing asked yet";
-  document.querySelectorAll<HTMLButtonElement>("#powerOn, #powerOff, button.colour, #lightOff").forEach(b => { b.disabled = !ok; });
+  document.querySelectorAll<HTMLButtonElement>("#powerOn, #powerOff, button.colour, #lightOff, #lightAuto").forEach(b => { b.disabled = !ok; });
   input("pick").disabled = !ok; input("bright").disabled = !ok;
   const log = el("log"), atEnd = log.scrollTop + log.clientHeight >= log.scrollHeight - 8;
   log.textContent = state.log.map(l => `${l.time}  ${l.text}`).join("\n");
@@ -293,6 +331,15 @@ el("reset").onclick = () => {
   tr.append(cell("Status"), cell("nothing asked yet")); body.append(tr); el("info").replaceChildren(body);
   void window.radio.reset();
 };
+el("rotLeft").onclick = () => setTurn(t => ({ ...t, rot: (t.rot + 270) % 360 }));
+el("rotRight").onclick = () => setTurn(t => ({ ...t, rot: (t.rot + 90) % 360 }));
+el("mirror").onclick = () => setTurn(t => ({ ...t, mirror: !t.mirror }));
+el("flip").onclick = () => setTurn(t => ({ ...t, flip: !t.flip }));
+el("straight").onclick = () => setTurn(() => ({ rot: 0, mirror: false, flip: false }));
+turnButtons();
+const tellRange = () => window.radio.setRange(...range());           // the app switches these desks' cameras off when it closes
+input("from").addEventListener("input", tellRange); input("to").addEventListener("input", tellRange);
+tellRange();
 input("auto").onchange = setAuto;
 input("every").onchange = setAuto;
 window.radio.onState(s => { state = s; render(); });
