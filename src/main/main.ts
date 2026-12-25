@@ -29,6 +29,7 @@ app.whenReady().then(() => {
     pending = true;
     setTimeout(() => { pending = false; win?.webContents.send("state", link.state()); }, 100);
   });
+  ipcMain.handle("photo", (_e, w: number, kb: number, stay: number) => { link.photo = { w: Math.max(0, Number(w) | 0), kb: Math.max(0, Number(kb) | 0), stay: Math.max(0, Math.min(120, Number(stay) || 0)) }; return {}; });
   ipcMain.handle("ask", (_e, from: number, to: number) => link.ask(Number(from), Number(to)));
   ipcMain.handle("power", (_e, on: boolean, from: number, to: number) => link.power(!!on, Number(from), Number(to)));
   ipcMain.handle("camWifi", (_e, on: boolean, from: number, to: number) => link.camWifi(!!on, Number(from), Number(to)));

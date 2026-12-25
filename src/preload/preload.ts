@@ -3,6 +3,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { RadioApi, State } from "../shared/types";
 
 const api: RadioApi = {
+  photo: (w, kb, stay) => ipcRenderer.invoke("photo", w, kb, stay),
   ask: (from, to) => ipcRenderer.invoke("ask", from, to),
   getState: () => ipcRenderer.invoke("getState"),
   stop: () => ipcRenderer.invoke("stop"),

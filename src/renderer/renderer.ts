@@ -78,6 +78,7 @@ function setAuto(): void {
   window.clearInterval(timer);
   window.setTimeout(render, 0);
   if (input("auto").checked) timer = window.setInterval(ask, Math.max(3, Number(input("every").value)) * 1000);
+  window.setTimeout(sendPhoto, 0);                          // repeating or not decides whether the camera stays awake between pictures
 }
 
 /** Temporary (flag STAMP_PICTURES): when the picture was clicked, shown over its right corner. */
@@ -655,7 +656,7 @@ window.radio.onBoardLog((mac, text) => {
   if (atEnd) pre.scrollTop = pre.scrollHeight;
 });
 
-const NEEDS = ["step-times", "desk-boards", "wifi", "boards", "button", "mic"];      // what this page expects from the main process
+const NEEDS = ["step-times", "desk-boards", "wifi", "boards", "button", "mic", "photo"];      // what this page expects from the main process
 
 function render(): void {
   if (!state) return;
@@ -718,6 +719,15 @@ function render(): void {
   if (atEnd) log.scrollTop = log.scrollHeight;
 }
 
+// size and largest file of the pictures asked: chosen here, kept between starts, applied by the camera itself
+for (const id of ["photoW", "photoKb"]) {
+  const sel = document.getElementById(id) as HTMLSelectElement;
+  sel.value = localStorage.getItem(id) ?? "0"; if (sel.selectedIndex < 0) sel.value = "0";
+  sel.onchange = () => { localStorage.setItem(id, sel.value); sendPhoto(); };
+}
+function sendPhoto(): void { void window.radio.photo(Number((document.getElementById("photoW") as HTMLSelectElement).value), Number((document.getElementById("photoKb") as HTMLSelectElement).value),
+  input("auto").checked ? Math.max(3, Number(input("every").value)) + 3 : 0); }   // repeating: the camera stays awake between pictures
+sendPhoto();
 el("take").onclick = () => void ask();
 
 function stopRepeat(): void { input("auto").checked = false; setAuto(); el("message").textContent = ""; }

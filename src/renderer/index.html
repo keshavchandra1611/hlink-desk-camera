@@ -121,6 +121,12 @@
     <div class="controls">
       <label>Desks from <input type="number" id="from" min="1" max="255" value="1"></label>
       <label>to <input type="number" id="to" min="1" max="255" value="1"></label>
+      <label>Size <select id="photoW" title="The camera makes the picture at this size">
+        <option value="0">100 % · 2560×1440</option><option value="1920">75 % · 1920×1080</option><option value="1280">50 % · 1280×720</option><option value="960">37.5 % · 960×540</option><option value="640">25 % · 640×360</option>
+      </select></label>
+      <label>Largest file <select id="photoKb" title="The camera lowers the JPEG quality until the picture fits; smaller files arrive faster">
+        <option value="0">No limit</option><option value="400">400 KB</option><option value="300">300 KB</option><option value="200">200 KB</option><option value="150">150 KB</option><option value="100">100 KB</option><option value="60">60 KB</option>
+      </select></label>
       <button id="take">Take picture</button>
       <button id="stop" class="plain" title="Stop repeating and give up on requests still waiting">Stop</button>
       <button id="reset" class="plain danger" title="Stop, clear this screen and restart the receiver board. Saved pictures stay in the pictures folder.">Reset</button>

@@ -30,6 +30,8 @@ export class Link extends EventEmitter {
   private askedLight?: string;
   private askedWifi?: string;
   private askedLogin?: string;
+  /** Size (width, 0 = full) and largest file (KB, 0 = no limit) asked for single pictures; chosen on the page. */
+  photo = { w: 0, kb: 0, stay: 0 };
   private oldCamera = new Set<string>();                   // addresses of cameras whose firmware has no /shot.jpg
   private loginQueue: { mac: string; line: string }[] = [];   // logins waiting to go out, one board at a time
   private loginBusy?: { mac: string; until: number };
@@ -53,7 +55,7 @@ export class Link extends EventEmitter {
   }
 
   state(): State {
-    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times", "desk-boards", "wifi", "boards", "button", "mic"],
+    return { receiver: { ...this.receiver }, shots: this.shots.slice(0, 400).map(s => ({ ...s })), log: this.log.slice(-60), features: ["step-times", "desk-boards", "wifi", "boards", "button", "mic", "photo"],
              desks: [...this.desks.values()].sort((a, b) => a.className.localeCompare(b.className) || a.desk - b.desk || a.mac.localeCompare(b.mac)), askedPower: this.askedPower, askedLight: this.askedLight, askedWifi: this.askedWifi, askedLogin: this.askedLogin };
   }
 
@@ -174,7 +176,7 @@ export class Link extends EventEmitter {
       let picture: Buffer | undefined;
       if (!this.oldCamera.has(ip)) {
         for (let attempt = 0; attempt < 2 && waiting() && !picture; attempt++) {
-          const r = await get("shot.jpg", 12000);
+          const r = await fetch(url("shot.jpg") + (this.photo.w ? `&w=${this.photo.w}` : "") + (this.photo.kb ? `&kb=${this.photo.kb}` : "") + (this.photo.stay ? `&stay=${this.photo.stay}` : ""), { signal: AbortSignal.timeout(12000), cache: "no-store" });
           if (r.status === 204) continue;                   // no new picture in time: ask once more
           if (!r.ok || !(r.headers.get("content-type") ?? "").startsWith("image/jpeg")) {
             if (r.status === 403) return fail(`the camera at ${ip} refused the request (${(await r.text()).trim().slice(0, 120)})`);

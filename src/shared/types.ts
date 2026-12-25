@@ -82,6 +82,9 @@ export interface AskResult { run?: number; error?: string; }
 
 /** What the preload script exposes to the page as window.radio. */
 export interface RadioApi {
+  /** Size (width in pixels, 0 = full) and largest file (KB, 0 = no limit) for the pictures asked from now on. */
+  /** stay: seconds the camera stays awake after each picture (a repeating request sets it past its interval; 0 = sleep at once). */
+  photo(w: number, kb: number, stay: number): Promise<AskResult>;
   ask(from: number, to: number): Promise<AskResult>;
   getState(): Promise<State>;
   /** Give up on every request still waiting. */
