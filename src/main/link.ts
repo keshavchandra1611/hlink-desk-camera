@@ -232,9 +232,17 @@ export class Link extends EventEmitter {
   reset(): void {
     this.shots = []; this.parts.clear(); this.deadline.clear(); this.lastFrame.clear(); this.runFrame.clear(); this.queue = []; this.retrying = null; this.summed.clear(); this.log = [];
     this.receiver = { ...this.receiver, ready: false, heard: 0, cameraFrames: 0, network: false };
-    const port = this.port;
-    if (port) port.set({ dtr: false, rts: true }, () => setTimeout(() => port.set({ dtr: false, rts: false }), 100));
+    if (this.port) this.restartBoard(this.port);
     this.note("reset: list cleared, receiver board restarting");
+  }
+
+  /** RTS low pulse with DTR released restarts the board. Linux refuses it on the ESP32-S3's own USB port (serialport
+   *  clears "break" first, which that port does not support); harmless, the board is asked for its ID instead. */
+  private restartBoard(port: SerialPort): void {
+    port.set({ dtr: false, rts: true }, e => {
+      if (e) return this.note(`board restart not possible on this port: ${e.message}`);
+      setTimeout(() => port.set({ dtr: false, rts: false }, () => undefined), 100);
+    });
   }
 
   private note(text: string): void {
@@ -272,10 +280,10 @@ export class Link extends EventEmitter {
         for (const p of parser.feed(chunk)) this.packet(p.type, p.data);
         this.receiver.badPackets = parser.bad;
       });
-      port.on("close", () => this.lost("serial port closed"));
-      port.on("error", e => this.lost(e.message));
-      // restart the board so it reports who it is: RTS low pulse with DTR released
-      port.set({ dtr: false, rts: true }, () => setTimeout(() => port.set({ dtr: false, rts: false }), 100));
+      // only the port in use reports a loss: "error" then "close" would start two reconnects that fight over the port
+      port.on("close", () => { if (this.port === port) this.lost("serial port closed"); });
+      port.on("error", e => { if (this.port === port) this.lost(e.message); });
+      this.restartBoard(port);   // so it reports who it is
     } catch (e) {
       this.lost(e instanceof Error ? e.message : String(e));
     }
